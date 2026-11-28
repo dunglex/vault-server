@@ -244,7 +244,7 @@ On `SIGINT` or `SIGTERM`, the server stops accepting new connections, drains act
 ## Back up server state
 
 Administrators can enable scheduled backups from the Security page. The
-six-field cron expression uses UTC and defaults to `0 0 2 * * *` (daily at
+five-field cron expression uses UTC and defaults to `0 2 * * *` (daily at
 02:00). The Security page describes the entered schedule as it changes; the
 server validates it when settings are saved. Each run serves a maintenance page,
 waits for active requests to drain,

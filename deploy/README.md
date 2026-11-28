@@ -26,7 +26,7 @@ The deployment uses two persistent volumes:
 - `vault-server-backups` is mounted at `/backup` and can store backup archives.
 
 An administrator can enable scheduled backups on the Security page and set a
-six-field cron schedule in UTC. During each run, the server shows a maintenance
+five-field cron schedule in UTC. During each run, the server shows a maintenance
 page, drains requests, closes its database connections, archives `/data`, and
 stores the protected archive in `/backup`. Archives older than 30 days are
 removed after a successful run. Keep the backup PVC separate from the data PVC.

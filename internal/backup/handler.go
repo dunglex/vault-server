@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/go-co-op/gocron/v2"
+	"vault-backup/internal/cron"
 )
 
 type Dependencies struct {
@@ -36,8 +36,8 @@ type Handler struct {
 	dbMu      sync.RWMutex
 	mu        sync.Mutex
 	runMu     sync.Mutex
-	scheduler gocron.Scheduler
-	job       gocron.Job
+	scheduler *cron.Scheduler
+	job       *cron.Job
 }
 
 func NewHandler(db *sql.DB, config Config, deps Dependencies) *Handler {
@@ -513,31 +513,21 @@ func (h *Handler) Restore(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) StartScheduler() error {
-	scheduler, err := gocron.NewScheduler(
-		gocron.WithLocation(time.UTC),
-		gocron.WithLimitConcurrentJobs(1, gocron.LimitModeReschedule),
-	)
-	if err != nil {
-		return fmt.Errorf("create server backup scheduler: %w", err)
-	}
+	scheduler := cron.NewScheduler(time.UTC)
 	h.scheduler = scheduler
 	enabled, expression, _, err := ReadSettings(h.database())
 	if err != nil {
-		_ = scheduler.Shutdown()
+		scheduler.Stop()
 		return err
 	}
 	if h.Enabled() && enabled {
 		if err := ValidateDatabaseScope(h.config); err != nil {
-			_ = scheduler.Shutdown()
+			scheduler.Stop()
 			return err
 		}
-		job, err := scheduler.NewJob(
-			gocron.CronJob(expression, true),
-			gocron.NewTask(h.performScheduled),
-			gocron.WithName("automatic-vault-server-backup"),
-		)
+		job, err := h.scheduleJob(expression)
 		if err != nil {
-			_ = scheduler.Shutdown()
+			scheduler.Stop()
 			return fmt.Errorf("schedule automatic server backup: %w", err)
 		}
 		h.job = job
@@ -546,7 +536,7 @@ func (h *Handler) StartScheduler() error {
 	return nil
 }
 
-func (h *Handler) Scheduler() gocron.Scheduler {
+func (h *Handler) Scheduler() *cron.Scheduler {
 	return h.scheduler
 }
 
@@ -554,7 +544,8 @@ func (h *Handler) StopScheduler() error {
 	if h.scheduler == nil {
 		return nil
 	}
-	return h.scheduler.Shutdown()
+	h.scheduler.Stop()
+	return nil
 }
 
 func (h *Handler) ConfigureSchedule(enabled bool, expression string) error {
@@ -564,27 +555,26 @@ func (h *Handler) ConfigureSchedule(enabled bool, expression string) error {
 		return nil
 	}
 	if enabled {
+		if err := ValidateCron(expression); err != nil {
+			return err
+		}
 		if err := ValidateDatabaseScope(h.config); err != nil {
 			return err
 		}
 		if h.job != nil {
-			job, err := h.scheduler.Update(
-				h.job.ID(),
-				gocron.CronJob(expression, true),
-				gocron.NewTask(h.performScheduled),
-				gocron.WithName("automatic-vault-server-backup"),
-			)
+			removed := h.scheduler.Remove(h.job)
+			if !removed {
+				return fmt.Errorf("remove existing automatic server backup job")
+			}
+			h.job = nil
+			job, err := h.scheduleJob(expression)
 			if err != nil {
 				return err
 			}
 			h.job = job
 			return nil
 		}
-		job, err := h.scheduler.NewJob(
-			gocron.CronJob(expression, true),
-			gocron.NewTask(h.performScheduled),
-			gocron.WithName("automatic-vault-server-backup"),
-		)
+		job, err := h.scheduleJob(expression)
 		if err != nil {
 			return err
 		}
@@ -594,11 +584,15 @@ func (h *Handler) ConfigureSchedule(enabled bool, expression string) error {
 	if h.job == nil {
 		return nil
 	}
-	if err := h.scheduler.RemoveJob(h.job.ID()); err != nil {
-		return err
+	if !h.scheduler.Remove(h.job) {
+		return fmt.Errorf("remove automatic server backup job")
 	}
 	h.job = nil
 	return nil
+}
+
+func (h *Handler) scheduleJob(expression string) (*cron.Job, error) {
+	return h.scheduler.Add(expression, h.performScheduled)
 }
 
 func (h *Handler) performScheduled() {

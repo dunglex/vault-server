@@ -59,9 +59,9 @@
       <input id="automaticServerBackup" type="checkbox">
       Enable scheduled server backups
     </label>
-    <label for="serverBackupCron">Backup schedule (six-field cron, UTC)</label>
-    <input id="serverBackupCron" type="text" maxlength="128" value="0 0 2 * * *" autocomplete="off" spellcheck="false">
-    <p class="muted">Every day at 02:00:00 UTC by default. Archives older than 30 days are removed after a successful backup.</p>
+    <label for="serverBackupCron">Backup schedule (five-field cron, UTC)</label>
+    <input id="serverBackupCron" type="text" maxlength="128" value="0 2 * * *" autocomplete="off" spellcheck="false">
+    <p class="muted">Every day at 02:00 UTC by default. Archives older than 30 days are removed after a successful backup.</p>
     <p id="backupSettingsError" class="notice" role="alert"></p>
     <div class="row-actions admin-dialog-actions">
       <span id="saved" class="success" role="status"></span>

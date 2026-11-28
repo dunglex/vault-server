@@ -81,16 +81,16 @@ def main() -> None:
             f"{server.https_url}/v1/backup/settings",
             data={
                 "automatic_server_backup": True,
-                "server_backup_cron": "*/2 * * * * *",
+                "server_backup_cron": "* * * * *",
             },
         )
         assert_status(200, status, "enable scheduled server backups")
         require(settings["automatic_server_backup"], "automatic backups were not enabled")
-        require(settings["server_backup_cron"] == "*/2 * * * * *", "cron schedule was not saved")
-        print("PASS: save six-field backup schedule")
+        require(settings["server_backup_cron"] == "* * * * *", "cron schedule was not saved")
+        print("PASS: save five-field backup schedule")
 
         backup_dir = server.path / "backup"
-        for _ in range(80):
+        for _ in range(280):
             archives = sorted(backup_dir.glob("vault-server-backup-*.tar.gz")) if backup_dir.exists() else []
             if archives:
                 break

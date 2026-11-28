@@ -203,7 +203,7 @@ func TestAutomaticBackupSettingsAndCronValidation(t *testing.T) {
 	s.getBackupSettings(response, operatorRequestWithSession(http.MethodGet, "/v1/backup/settings", "", "admin-session", true))
 	if response.Code != http.StatusOK ||
 		!strings.Contains(response.Body.String(), `"automatic_server_backup":false`) ||
-		!strings.Contains(response.Body.String(), `"server_backup_cron":"0 0 2 * * *"`) {
+		!strings.Contains(response.Body.String(), `"server_backup_cron":"0 2 * * *"`) {
 		t.Fatalf("read default backup settings = %d, body %s", response.Code, response.Body.String())
 	}
 
@@ -211,7 +211,7 @@ func TestAutomaticBackupSettingsAndCronValidation(t *testing.T) {
 	s.updateBackupSettings(invalid, operatorRequestWithSession(
 		http.MethodPut,
 		"/v1/backup/settings",
-		`{"automatic_server_backup":true,"server_backup_cron":"0 2 * * *"}`,
+		`{"automatic_server_backup":true,"server_backup_cron":"0 0 2 * * *"}`,
 		"admin-session",
 		true,
 	))
@@ -223,15 +223,15 @@ func TestAutomaticBackupSettingsAndCronValidation(t *testing.T) {
 	s.updateBackupSettings(enable, operatorRequestWithSession(
 		http.MethodPut,
 		"/v1/backup/settings",
-		`{"automatic_server_backup":true,"server_backup_cron":"0 0 0 1 1 *"}`,
+		`{"automatic_server_backup":true,"server_backup_cron":"0 0 1 1 *"}`,
 		"admin-session",
 		true,
 	))
 	if enable.Code != http.StatusOK || !strings.Contains(enable.Body.String(), `"automatic_server_backup":true`) {
 		t.Fatalf("enable scheduled backup = %d, body %s", enable.Code, enable.Body.String())
 	}
-	if jobs := s.backupCron.Jobs(); len(jobs) != 1 {
-		t.Fatalf("scheduled backup jobs = %d, want 1", len(jobs))
+	if job, _ := s.backupCron.NextRun(); job == nil {
+		t.Fatal("scheduled backup job was not created")
 	}
 
 	disable := httptest.NewRecorder()
@@ -245,8 +245,8 @@ func TestAutomaticBackupSettingsAndCronValidation(t *testing.T) {
 	if disable.Code != http.StatusOK || !strings.Contains(disable.Body.String(), `"automatic_server_backup":false`) {
 		t.Fatalf("disable scheduled backup = %d, body %s", disable.Code, disable.Body.String())
 	}
-	if jobs := s.backupCron.Jobs(); len(jobs) != 0 {
-		t.Fatalf("scheduled backup jobs after disable = %d, want 0", len(jobs))
+	if job, _ := s.backupCron.NextRun(); job != nil {
+		t.Fatal("scheduled backup job remains after disable")
 	}
 }
 

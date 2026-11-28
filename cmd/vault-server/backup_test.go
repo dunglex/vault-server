@@ -334,13 +334,13 @@ func TestBeginMaintenanceExcludesInitiatingRequest(t *testing.T) {
 	}
 }
 
-func TestValidateServerBackupCronRequiresSixFields(t *testing.T) {
-	for _, expression := range []string{"0 0 2 * * *", "*/5 * * * * *"} {
+func TestValidateServerBackupCronRequiresFiveFields(t *testing.T) {
+	for _, expression := range []string{"0 2 * * *", "*/5 * * * *"} {
 		if err := validateServerBackupCron(expression); err != nil {
 			t.Errorf("validate %q: %v", expression, err)
 		}
 	}
-	for _, expression := range []string{"0 2 * * *", "not a cron expression", "TZ=UTC 0 0 2 * * *"} {
+	for _, expression := range []string{"0 0 2 * * *", "not a cron expression", "TZ=UTC 0 2 * * *"} {
 		if err := validateServerBackupCron(expression); err == nil {
 			t.Errorf("validate %q succeeded, want error", expression)
 		}

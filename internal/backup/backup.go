@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-co-op/gocron/v2"
+	"vault-backup/internal/cron"
 )
 
 const (
@@ -31,7 +31,7 @@ const (
 	S3SecretKeySetting    = "s3_backup_secret_access_key"
 	S3SessionTokenSetting = "s3_backup_session_token"
 	S3PathStyleSetting    = "s3_backup_path_style"
-	DefaultCron           = "0 0 2 * * *"
+	DefaultCron           = "0 2 * * *"
 	Retention             = 30 * 24 * time.Hour
 )
 
@@ -102,7 +102,7 @@ func ReadSettings(db *sql.DB) (bool, string, string, error) {
 		return false, "", "", fmt.Errorf("read server backup cron setting: %w", err)
 	}
 	if err == nil && strings.TrimSpace(configuredCron) != "" {
-		cronExpression = configuredCron
+		cronExpression = normalizeStoredCron(configuredCron)
 	}
 
 	lastSuccess := ""
@@ -143,24 +143,31 @@ func ReadS3Config(db *sql.DB) (S3Config, error) {
 	return config, nil
 }
 
-func ValidateCron(expression string) error {
+func parseCron(expression string) (cron.Schedule, error) {
 	fields := strings.Fields(expression)
-	if len(fields) != 6 || strings.ContainsAny(expression, "\r\n") {
-		return fmt.Errorf("backup schedule must be a six-field cron expression (second minute hour day month weekday)")
+	if len(fields) != 5 || strings.ContainsAny(expression, "\r\n") {
+		return nil, fmt.Errorf("backup schedule must be a five-field cron expression (minute hour day month weekday)")
 	}
-	scheduler, err := gocron.NewScheduler(gocron.WithLocation(time.UTC))
+	schedule, err := cron.NewParser(
+		cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow,
+	).Parse(expression)
 	if err != nil {
-		return fmt.Errorf("create backup schedule validator: %w", err)
+		return nil, fmt.Errorf("invalid backup cron expression: %w", err)
 	}
-	_, jobErr := scheduler.NewJob(gocron.CronJob(expression, true), gocron.NewTask(func() {}))
-	shutdownErr := scheduler.Shutdown()
-	if jobErr != nil {
-		return fmt.Errorf("invalid backup cron expression: %w", jobErr)
+	return schedule, nil
+}
+
+func normalizeStoredCron(expression string) string {
+	fields := strings.Fields(expression)
+	if len(fields) == 6 && fields[0] == "0" {
+		return strings.Join(fields[1:], " ")
 	}
-	if shutdownErr != nil {
-		return fmt.Errorf("stop backup schedule validator: %w", shutdownErr)
-	}
-	return nil
+	return strings.TrimSpace(expression)
+}
+
+func ValidateCron(expression string) error {
+	_, err := parseCron(expression)
+	return err
 }
 
 func ValidateDatabaseScope(config Config) error {

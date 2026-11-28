@@ -32,10 +32,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/go-co-op/gocron/v2"
 	"golang.org/x/crypto/bcrypt"
 
 	"vault-backup/internal/backup"
+	"vault-backup/internal/cron"
 	"vault-backup/internal/operator"
 )
 
@@ -70,8 +70,7 @@ type server struct {
 	acmeAvailable     bool
 	logWriter         *serverLogWriter
 	backupConfig      serverBackupConfig
-	backupCron        gocron.Scheduler
-	backupJob         gocron.Job
+	backupCron        *cron.Scheduler
 	backupHandler     *backup.Handler
 	lastBackup        string
 	backupEnabled     bool
