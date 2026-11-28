@@ -38,7 +38,7 @@ func TestNormalizeServerDomains(t *testing.T) {
 }
 
 func TestServerCertificateManagerGeneratesAndRefreshesCertificate(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "vault.db"))
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "vault.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestServerCertificateManagerGeneratesAndRefreshesCertificate(t *testing.T) 
 }
 
 func TestServerCertificateManagerDoesNotReplaceProvidedPair(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "vault.db"))
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "vault.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestServerCertificateManagerDoesNotReplaceProvidedPair(t *testing.T) {
 }
 
 func TestServerCertificateManagerRejectsPartialPair(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "vault.db"))
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "vault.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestServerCertificateManagerRejectsPartialPair(t *testing.T) {
 }
 
 func TestSetupStoresNormalizedDomainsAndCertificateMode(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "vault.db"))
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "vault.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestSetupStoresNormalizedDomainsAndCertificateMode(t *testing.T) {
 }
 
 func TestSetupCanSkipDomainConfiguration(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "vault.db"))
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "vault.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +296,7 @@ func TestSetupCanSkipDomainConfiguration(t *testing.T) {
 }
 
 func TestLoadConfiguredServerDomains(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "vault.db"))
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "vault.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +327,7 @@ func TestLoadConfiguredServerDomains(t *testing.T) {
 }
 
 func TestSetupLoginURLUsesStoredDomainAndRequestScheme(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "vault.db"))
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "vault.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +388,7 @@ func TestSetupLoginURLUsesStoredDomainAndRequestScheme(t *testing.T) {
 }
 
 func TestHostOriginGuardChecksConfiguredDomains(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "vault.db"))
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "vault.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,7 +16,7 @@ import (
 
 func TestWebSessionSurvivesRestartAndLogoutRevokesIt(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "vault.db")
-	db, err := sql.Open("sqlite", dbPath)
+	db, err := sql.Open("sqlite3", dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestWebSessionSurvivesRestartAndLogoutRevokesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	restartedDB, err := sql.Open("sqlite", dbPath)
+	restartedDB, err := sql.Open("sqlite3", dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}

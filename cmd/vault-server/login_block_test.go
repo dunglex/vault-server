@@ -15,7 +15,7 @@ import (
 
 func newLoginBlockTestServer(t *testing.T, enabled bool) *server {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "vault.db"))
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "vault.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

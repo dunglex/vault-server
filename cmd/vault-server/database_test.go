@@ -53,7 +53,7 @@ func TestHTTPErrorLogWriterFiltersUnknownCertificateHandshakeErrors(t *testing.T
 }
 
 func TestInitializeDatabaseRemovesLegacyUniqueTokenNameConstraint(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "vault.db"))
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "vault.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestInitializeDatabaseRemovesLegacyUniqueTokenNameConstraint(t *testing.T) 
 }
 
 func TestInitializeDatabaseMigratesExistingAccountsToAdmin(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "vault.db"))
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "vault.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestInitializeDatabaseMigratesExistingAccountsToAdmin(t *testing.T) {
 }
 
 func TestInitializeDatabaseRejectsLegacySecretsTable(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "vault.db"))
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "vault.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,12 +190,12 @@ func TestInitializeDatabaseRejectsLegacySecretsTable(t *testing.T) {
 
 func TestInitializeDatabaseKeepsSecretsSchemaSeparate(t *testing.T) {
 	dir := t.TempDir()
-	appDB, err := sql.Open("sqlite", filepath.Join(dir, "vault.db"))
+	appDB, err := sql.Open("sqlite3", filepath.Join(dir, "vault.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer appDB.Close()
-	secretsDB, err := sql.Open("sqlite", filepath.Join(dir, "vault-secrets.db"))
+	secretsDB, err := sql.Open("sqlite3", filepath.Join(dir, "vault-secrets.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -530,15 +530,15 @@ func TestHealthChecksConfiguredDatabases(t *testing.T) {
 	for _, unavailable := range []string{"app", "secrets", "operator", "audit"} {
 		t.Run(unavailable, func(t *testing.T) {
 			dir := t.TempDir()
-			db, err := sql.Open("sqlite", filepath.Join(dir, "vault.db"))
+			db, err := sql.Open("sqlite3", filepath.Join(dir, "vault.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			secretsDB, err := sql.Open("sqlite", filepath.Join(dir, "secrets.db"))
+			secretsDB, err := sql.Open("sqlite3", filepath.Join(dir, "secrets.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			operatorDB, err := sql.Open("sqlite", filepath.Join(dir, "operator.db"))
+			operatorDB, err := sql.Open("sqlite3", filepath.Join(dir, "operator.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -640,7 +640,7 @@ func TestOpenAuditDatabaseIsSeparateAndQueryable(t *testing.T) {
 }
 
 func TestBrowseSecretsGroupsAndPaginates(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "secrets.db"))
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "secrets.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -705,7 +705,7 @@ func TestBrowseSecretsGroupsAndPaginates(t *testing.T) {
 }
 
 func TestBrowseSecretsUsesAllowedPageSizes(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "secrets.db"))
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "secrets.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -793,7 +793,7 @@ func TestSetupWindowLockResponses(t *testing.T) {
 }
 
 func TestSetupDeadlinePersists(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "vault.db"))
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "vault.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -925,7 +925,7 @@ func TestOpenDatabaseEncryptsNewDatabase(t *testing.T) {
 
 func TestOpenDatabasePreservesPlaintextDatabase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "vault.db")
-	legacyDB, err := sql.Open("sqlite", path)
+	legacyDB, err := sql.Open("sqlite3", path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -956,7 +956,7 @@ func TestOpenDatabasePreservesPlaintextDatabase(t *testing.T) {
 
 func TestOpenDatabaseRejectsPlaintextDatabaseByDefault(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "vault.db")
-	legacyDB, err := sql.Open("sqlite", path)
+	legacyDB, err := sql.Open("sqlite3", path)
 	if err != nil {
 		t.Fatal(err)
 	}

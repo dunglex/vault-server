@@ -47,7 +47,7 @@ func TestEnableOperatorsExtensionInitializesEncryptedDatabase(t *testing.T) {
 
 func TestResolveOperatorDatabasePath(t *testing.T) {
 	dir := t.TempDir()
-	db, err := sql.Open("sqlite", filepath.Join(dir, "app.db"))
+	db, err := sql.Open("sqlite3", filepath.Join(dir, "app.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestResolveOperatorDatabasePath(t *testing.T) {
 
 func TestSetupPersistsOperatorsWithoutBackup(t *testing.T) {
 	dir := t.TempDir()
-	db, err := sql.Open("sqlite", filepath.Join(dir, "app.db"))
+	db, err := sql.Open("sqlite3", filepath.Join(dir, "app.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestSetupPersistsOperatorsWithoutBackup(t *testing.T) {
 func newOperatorTestServer(t *testing.T) *server {
 	t.Helper()
 	dir := t.TempDir()
-	db, err := sql.Open("sqlite", filepath.Join(dir, "vault.db"))
+	db, err := sql.Open("sqlite3", filepath.Join(dir, "vault.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func newOperatorTestServer(t *testing.T) *server {
 	if err := initializeDatabase(db); err != nil {
 		t.Fatalf("initialize database: %v", err)
 	}
-	operatorDB, err := sql.Open("sqlite", filepath.Join(dir, "operator.db"))
+	operatorDB, err := sql.Open("sqlite3", filepath.Join(dir, "operator.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func newOperatorTestServer(t *testing.T) *server {
 	if err := operator.Initialize(operatorDB); err != nil {
 		t.Fatalf("initialize operator database: %v", err)
 	}
-	secretsDB, err := sql.Open("sqlite", filepath.Join(dir, "vault-secrets.db"))
+	secretsDB, err := sql.Open("sqlite3", filepath.Join(dir, "vault-secrets.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

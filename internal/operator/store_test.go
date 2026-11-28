@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	_ "modernc.org/sqlite"
+	_ "github.com/CovenantSQL/go-sqlite3-encrypt"
 )
 
 func TestRenderPageIncludesOperatorManagementControls(t *testing.T) {
@@ -133,7 +133,7 @@ func TestMigrateLegacyAccountsDoesNotDeleteOnConflict(t *testing.T) {
 
 func openTestDB(t *testing.T, name string) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), name))
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), name))
 	if err != nil {
 		t.Fatal(err)
 	}

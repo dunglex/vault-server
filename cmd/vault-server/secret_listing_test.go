@@ -105,7 +105,7 @@ func TestKVMetadataListingCacheTracksVisibleSecrets(t *testing.T) {
 }
 
 func TestInitializeSecretListingCacheBackfillsExistingSecrets(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "secrets.db"))
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "secrets.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

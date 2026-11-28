@@ -251,9 +251,11 @@ func openAuditDatabaseReadOnly(path string) (*sql.DB, error) {
 	u := &url.URL{Scheme: "file", Path: path}
 	query := u.Query()
 	query.Set("mode", "ro")
-	query.Set("_pragma", "query_only(1)")
+	query.Set("_query_only", "1")
+	query.Set("_busy_timeout", "5000")
+	query.Set("_foreign_keys", "1")
 	u.RawQuery = query.Encode()
-	db, err := sql.Open("sqlite", u.String())
+	db, err := sql.Open("sqlite3", u.String())
 	if err != nil {
 		return nil, err
 	}

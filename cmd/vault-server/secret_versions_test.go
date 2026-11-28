@@ -57,7 +57,7 @@ func assertSecretAuditDetail(t *testing.T, s *server, action, expected string) {
 }
 
 func TestInitializeSecretsDatabaseMigratesLegacyValuesToVersionOne(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "secrets.db"))
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "secrets.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

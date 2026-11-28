@@ -371,7 +371,7 @@ func TestLDAPLoginCannotBypassMFAEnrollment(t *testing.T) {
 }
 
 func TestAccountTOTPRequiresHTTPS(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "plain.db"))
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "plain.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

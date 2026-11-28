@@ -19,7 +19,6 @@ import (
 
 	_ "github.com/CovenantSQL/go-sqlite3-encrypt"
 	"golang.org/x/crypto/argon2"
-	_ "modernc.org/sqlite"
 )
 
 const (
@@ -67,18 +66,16 @@ func openDatabaseWithOptions(path string, key []byte, allowPlaintext bool) (*sql
 		return nil, false, err
 	}
 
-	driverName := "sqlite3"
 	dsn := path + "?_crypto_key=" + hex.EncodeToString(key) + "&_journal_mode=WAL&_busy_timeout=5000&_foreign_keys=1"
 	if legacyDatabase {
 		if !allowPlaintext {
 			return nil, true, fmt.Errorf("existing database %s is plaintext SQLite; use --allow-plaintext-db or VAULT_SERVER_ALLOW_PLAINTEXT_DB=true only after acknowledging it is insecure", path)
 		}
-		driverName = "sqlite"
-		dsn = path + "?_pragma=journal_mode(WAL)&_busy_timeout(5000)&_pragma=foreign_keys(1)"
+		dsn = path + "?_journal_mode=WAL&_busy_timeout=5000&_foreign_keys=1"
 		log.Printf("WARNING: plaintext SQLite database %s is allowed and remains unencrypted", path)
 	}
 
-	db, err := sql.Open(driverName, dsn)
+	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {
 		return nil, legacyDatabase, err
 	}
@@ -596,7 +593,7 @@ func allowDuplicateAPITokenNames(db *sql.DB) error {
 }
 
 func openAuditDatabase(path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	db, err := sql.Open("sqlite3", path+"?_journal_mode=WAL&_busy_timeout=5000&_foreign_keys=1")
 	if err != nil {
 		return nil, err
 	}

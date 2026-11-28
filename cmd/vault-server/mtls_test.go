@@ -20,7 +20,7 @@ import (
 )
 
 func TestManagedCertificateUsesTokenExpiry(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "vault.db"))
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "vault.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
