@@ -18,7 +18,10 @@ The bundled mkcert helper creates a certificate for `localhost`, `127.0.0.1`, an
 ./tests/start-vault-server.sh
 ```
 
-Open `https://localhost:8200/`. The generated files are `tests/data/localhost.pem` and `tests/data/localhost-key.pem`. Keep the local CA private key in its CA root directory protected.
+Open `https://localhost:8200/`. The server certificate and key are stored in
+`data/cert/localhost.pem` and `data/cert/localhost-key.pem`. The directory is
+restricted to mode `0700`, and both files to `0600`. Keep the local CA private
+key in its CA root directory protected.
 
 The startup script uses `tests/data/vault.db`, `tests/data/vault.db.key`, and generates a setup key only until the first account is created.
 
@@ -139,7 +142,7 @@ VAULT_SERVER_HTTPS_ADDR=127.0.0.1:8200
 VAULT_SERVER_HTTP_ADDR=
 VAULT_SERVER_DB=/var/lib/vault/vault.db
 VAULT_SERVER_SECRETS_DB=/var/lib/vault/vault-secrets.db
-VAULT_SERVER_AUDIT_DB=/var/lib/vault/audit.db
+VAULT_SERVER_AUDIT_DB=/var/lib/vault/audit/audit.db
 # Optional: enables Operator accounts in a separate encrypted database.
 # This path can also be named team.db if it will hold future team data.
 # VAULT_SERVER_OPERATOR_DB=/var/lib/vault/operator.db
@@ -170,14 +173,17 @@ using the configured database password. Operator database files and key files
 should be stored inside the data directory to include them in scheduled
 backups.
 
-Security events are stored separately in plaintext SQLite audit databases. The
-`--audit-db` or `VAULT_SERVER_AUDIT_DB` value is the database base path; for
-`audit.db`, yearly files are named `audit-YYYY.db` alongside the main database.
-The current UTC year's database accepts writes. Previous years are checkpointed
-and made read-only, and the audit page searches one selected year at a time.
-On first startup after upgrading, records in the old single `audit.db` are
-migrated to their UTC-year files and that legacy database is retained read-only.
-Audit databases store event metadata only, never secret values or raw tokens.
+Security events are stored in encrypted annual SQLite databases under
+`<data-dir>/audit/` by default. Each year's database has its own random key,
+wrapped with the configured database password and stored beside it with mode
+`0600`. The `--audit-db` or `VAULT_SERVER_AUDIT_DB` value overrides the base
+path; for `audit.db`, yearly files are named `audit-YYYY.db`. The current UTC
+year's database accepts writes. Previous years are checkpointed and made
+read-only, and the audit page searches one selected year at a time. On first
+startup after upgrading, legacy audit files are moved into the audit directory,
+plaintext records are migrated to encrypted yearly files, and the plaintext
+copies are removed only after successful migration. Audit databases store
+event metadata only, never secret values or raw tokens.
 
 HTTP access logs and server error logs are written to standard output by default.
 Admins can enable **Also write access and error logs to files** on the Security
@@ -449,9 +455,9 @@ New database keys are 128 random bytes and are stored in `<db>.key` using Argon2
 
 ## HTTP and HTTPS startup options
 
-The server starts only HTTPS by default. TLS certificate and key flags are optional, but must be provided together when used. If omitted, the server creates a self-signed bootstrap certificate and stores it as `server.crt` and `server.key` alongside the database. The optional domain-configuration phase of first-run setup collects the main and alias domains and replaces this certificate with one covering those names. An existing supplied certificate pair is never overwritten.
+The server starts only HTTPS by default. TLS certificate and key flags are optional, but must be provided together when used. If omitted, the server creates a self-signed bootstrap certificate in `<data-dir>/cert/server.crt` and `<data-dir>/cert/server.key`; the directory and files are restricted to modes `0700` and `0600`. On upgrade, the default pair is moved from beside the database. The optional domain-configuration phase of first-run setup collects the main and alias domains and replaces this certificate with one covering those names. An existing supplied certificate pair is never overwritten.
 
-The setup page offers self-signed certificates or ACME/Let's Encrypt. ACME is available when the HTTP listener is enabled and requires public DNS for each name plus public HTTP access on port 80. ACME issues a certificate for the main domain during setup and for each alias on its first HTTPS connection; the certificates are automatically renewed and stored in an `acme-cache` directory alongside the database. The server persists the domain list and selected certificate mode in the encrypted database.
+The setup page offers self-signed certificates or ACME/Let's Encrypt. ACME is available when the HTTP listener is enabled and requires public DNS for each name plus public HTTP access on port 80. ACME issues a certificate for the main domain during setup and for each alias on its first HTTPS connection; certificates and private-key cache files are stored under `<data-dir>/cert/acme-cache` with directory mode `0700` and file mode `0600`. Existing cache files are migrated from beside the database on upgrade. The server persists the domain list and selected certificate mode in the encrypted database.
 
 HTTP is opt-in: set `--http-addr` or `VAULT_SERVER_HTTP_ADDR` explicitly; starting HTTP prints an insecure-awareness warning:
 

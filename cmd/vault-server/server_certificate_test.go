@@ -64,6 +64,11 @@ func TestServerCertificateManagerGeneratesAndRefreshesCertificate(t *testing.T) 
 	} else if info.Mode().Perm() != 0600 {
 		t.Fatalf("private key mode = %o", info.Mode().Perm())
 	}
+	if info, err := os.Stat(certPath); err != nil {
+		t.Fatal(err)
+	} else if info.Mode().Perm() != 0600 {
+		t.Fatalf("certificate mode = %o", info.Mode().Perm())
+	}
 
 	_, _, domains, err := normalizeServerDomains("vault.example.com", []string{"alias.example.com"})
 	if err != nil {
@@ -95,6 +100,59 @@ func TestServerCertificateManagerGeneratesAndRefreshesCertificate(t *testing.T) 
 	}
 	if !reloaded.generated {
 		t.Fatal("generated certificate ownership was not persisted")
+	}
+}
+
+func TestMigrateLegacyGeneratedCertificatePair(t *testing.T) {
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "vault.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := initializeDatabase(db); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	oldCertPath := filepath.Join(dir, "server.crt")
+	oldKeyPath := filepath.Join(dir, "server.key")
+	newCertPath := filepath.Join(dir, "cert", "server.crt")
+	newKeyPath := filepath.Join(dir, "cert", "server.key")
+	certPEM, keyPEM, _, err := generateServerCertificate([]string{"localhost"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(oldCertPath, certPEM, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(oldKeyPath, keyPEM, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := markGeneratedServerCertificate(db, oldCertPath, oldKeyPath); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := migrateLegacyServerCertificatePair(db, oldCertPath, oldKeyPath, newCertPath, newKeyPath); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{oldCertPath, oldKeyPath} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("legacy TLS file %s still exists: %v", path, err)
+		}
+	}
+	for _, path := range []string{newCertPath, newKeyPath} {
+		if info, err := os.Stat(path); err != nil {
+			t.Fatal(err)
+		} else if info.Mode().Perm() != 0600 {
+			t.Fatalf("migrated TLS file %s mode = %04o, want 0600", path, info.Mode().Perm())
+		}
+	}
+	manager, err := newServerCertificateManager(db, newCertPath, newKeyPath, filepath.Join(dir, "cache"), ":8200", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !manager.generated {
+		t.Fatal("generated certificate ownership was not preserved during migration")
 	}
 }
 

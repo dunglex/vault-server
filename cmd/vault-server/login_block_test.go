@@ -164,7 +164,7 @@ func TestBlockedLoginIPEnforcementFollowsSetting(t *testing.T) {
 func TestLoginHandlerPermanentlyBlocksIPAfterFiveFailures(t *testing.T) {
 	s := newLoginBlockTestServer(t, true)
 	s.attempts = make(map[string][]time.Time)
-	auditStore, err := openAnnualAuditStore(filepath.Join(t.TempDir(), "audit.db"))
+	auditStore, err := openAnnualAuditStore(filepath.Join(t.TempDir(), "audit.db"), auditTestPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +239,7 @@ func TestAdminUnblockWritesAuditEvent(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	auditStore, err := openAnnualAuditStore(filepath.Join(t.TempDir(), "audit.db"))
+	auditStore, err := openAnnualAuditStore(filepath.Join(t.TempDir(), "audit.db"), auditTestPassword)
 	if err != nil {
 		t.Fatal(err)
 	}

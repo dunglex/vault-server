@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log"
 	"math/big"
 	"net"
 	"net/http"
@@ -118,6 +119,8 @@ func newServerCertificateManager(db *sql.DB, certPath, keyPath, cachePath, bindA
 		return nil, fmt.Errorf("TLS certificate and key must both exist or both be missing")
 	}
 	if certExists {
+		restrictCertificatePermissions(certPath, 0600, "TLS certificate")
+		restrictCertificatePermissions(keyPath, 0600, "TLS private key")
 		certificate, err := tls.LoadX509KeyPair(certPath, keyPath)
 		if err != nil {
 			return nil, fmt.Errorf("load TLS certificate pair: %w", err)
@@ -424,13 +427,122 @@ func generateServerCertificate(domains []string) ([]byte, []byte, *tls.Certifica
 	return certPEM, keyPEM, &certificate, nil
 }
 
+func migrateLegacyServerCertificatePair(db *sql.DB, oldCertPath, oldKeyPath, newCertPath, newKeyPath string) error {
+	oldCertExists, err := pathExists(oldCertPath)
+	if err != nil {
+		return fmt.Errorf("inspect legacy TLS certificate: %w", err)
+	}
+	oldKeyExists, err := pathExists(oldKeyPath)
+	if err != nil {
+		return fmt.Errorf("inspect legacy TLS private key: %w", err)
+	}
+	newCertExists, err := pathExists(newCertPath)
+	if err != nil {
+		return fmt.Errorf("inspect TLS certificate destination: %w", err)
+	}
+	newKeyExists, err := pathExists(newKeyPath)
+	if err != nil {
+		return fmt.Errorf("inspect TLS private key destination: %w", err)
+	}
+	if oldCertExists && newCertExists || oldKeyExists && newKeyExists {
+		return fmt.Errorf("legacy and new TLS certificate files both exist; resolve the conflict before starting")
+	}
+	if !oldCertExists && !oldKeyExists && !newCertExists && !newKeyExists {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(newCertPath), 0700); err != nil {
+		return fmt.Errorf("create protected TLS certificate directory: %w", err)
+	}
+	restrictCertificatePermissions(filepath.Dir(newCertPath), 0700, "TLS certificate directory")
+
+	type fileMove struct {
+		source      string
+		destination string
+	}
+	var moved []fileMove
+	for _, file := range []fileMove{
+		{source: oldCertPath, destination: newCertPath},
+		{source: oldKeyPath, destination: newKeyPath},
+	} {
+		sourceExists, err := pathExists(file.source)
+		if err != nil {
+			return fmt.Errorf("inspect legacy TLS file %s: %w", file.source, err)
+		}
+		if !sourceExists {
+			continue
+		}
+		restrictCertificatePermissions(file.source, 0600, "legacy TLS file")
+		if err := os.Rename(file.source, file.destination); err != nil {
+			for index := len(moved) - 1; index >= 0; index-- {
+				_ = os.Rename(moved[index].destination, moved[index].source)
+			}
+			return fmt.Errorf("move legacy TLS file into protected directory: %w", err)
+		}
+		moved = append(moved, file)
+	}
+	newCertExists, err = pathExists(newCertPath)
+	if err != nil {
+		return fmt.Errorf("inspect migrated TLS certificate: %w", err)
+	}
+	newKeyExists, err = pathExists(newKeyPath)
+	if err != nil {
+		return fmt.Errorf("inspect migrated TLS private key: %w", err)
+	}
+	if newCertExists != newKeyExists {
+		return fmt.Errorf("TLS certificate migration left an incomplete certificate pair")
+	}
+	if !newCertExists {
+		return nil
+	}
+	restrictCertificatePermissions(newCertPath, 0600, "migrated TLS certificate")
+	restrictCertificatePermissions(newKeyPath, 0600, "migrated TLS private key")
+
+	generated, err := readServerSetting(db, serverSettingGeneratedCert)
+	if err != nil {
+		return err
+	}
+	generatedCertPath, err := readServerSetting(db, serverSettingGeneratedCertPath)
+	if err != nil {
+		return err
+	}
+	generatedKeyPath, err := readServerSetting(db, serverSettingGeneratedKeyPath)
+	if err != nil {
+		return err
+	}
+	if generated != "true" ||
+		filepath.Clean(generatedCertPath) != filepath.Clean(oldCertPath) ||
+		filepath.Clean(generatedKeyPath) != filepath.Clean(oldKeyPath) {
+		return nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin generated TLS path migration: %w", err)
+	}
+	defer tx.Rollback()
+	for setting, value := range map[string]string{
+		serverSettingGeneratedCertPath: newCertPath,
+		serverSettingGeneratedKeyPath:  newKeyPath,
+	} {
+		if _, err := tx.Exec(
+			"UPDATE server_settings SET value = ? WHERE key = ?",
+			value, setting,
+		); err != nil {
+			return fmt.Errorf("update generated TLS path setting %q: %w", setting, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit generated TLS path migration: %w", err)
+	}
+	return nil
+}
+
 func writeServerCertificatePair(certPath, keyPath string, certPEM, keyPEM []byte) error {
-	certTemp, err := stageServerCertificateFile(certPath, certPEM, 0644)
+	certTemp, err := stageServerCertificateFile(certPath, certPEM)
 	if err != nil {
 		return fmt.Errorf("stage TLS certificate: %w", err)
 	}
 	defer os.Remove(certTemp)
-	keyTemp, err := stageServerCertificateFile(keyPath, keyPEM, 0600)
+	keyTemp, err := stageServerCertificateFile(keyPath, keyPEM)
 	if err != nil {
 		return fmt.Errorf("stage TLS private key: %w", err)
 	}
@@ -470,7 +582,7 @@ func writeServerCertificatePair(certPath, keyPath string, certPEM, keyPEM []byte
 	return nil
 }
 
-func stageServerCertificateFile(path string, contents []byte, mode os.FileMode) (string, error) {
+func stageServerCertificateFile(path string, contents []byte) (string, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
@@ -480,11 +592,6 @@ func stageServerCertificateFile(path string, contents []byte, mode os.FileMode) 
 		return "", err
 	}
 	tempPath := file.Name()
-	if err := file.Chmod(mode); err != nil {
-		_ = file.Close()
-		_ = os.Remove(tempPath)
-		return "", err
-	}
 	if _, err := file.Write(contents); err != nil {
 		_ = file.Close()
 		_ = os.Remove(tempPath)
@@ -500,6 +607,12 @@ func stageServerCertificateFile(path string, contents []byte, mode os.FileMode) 
 		return "", err
 	}
 	return tempPath, nil
+}
+
+func restrictCertificatePermissions(path string, mode os.FileMode, description string) {
+	if err := os.Chmod(path, mode); err != nil {
+		log.Printf("WARNING: could not restrict %s permissions at %s: %v", description, path, err)
+	}
 }
 
 func backupServerCertificateFile(path string) (string, bool, error) {

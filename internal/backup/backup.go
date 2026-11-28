@@ -178,7 +178,7 @@ func ValidateDatabaseScope(config Config) error {
 	if err != nil {
 		return fmt.Errorf("resolve backup data directory: %w", err)
 	}
-	paths := []string{config.DBPath, config.DBPath + ".key", config.SecretsDBPath, config.SecretsDBPath + ".key", config.AuditDBPath}
+	paths := []string{config.DBPath, config.DBPath + ".key", config.SecretsDBPath, config.SecretsDBPath + ".key", config.AuditDBPath, config.AuditDBPath + ".key"}
 	if config.OperatorDBPath != "" {
 		paths = append(paths, config.OperatorDBPath, config.OperatorDBPath+".key")
 	}

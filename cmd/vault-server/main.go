@@ -34,6 +34,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"vault-backup/internal/acme"
 	"vault-backup/internal/backup"
 	"vault-backup/internal/cron"
 	"vault-backup/internal/operator"
@@ -177,6 +178,7 @@ func main() {
 		filepath.Dir(config.DBPath),
 		filepath.Dir(config.SecretsDBPath),
 		filepath.Dir(config.AuditDBPath),
+		filepath.Join(config.DataDir, "cert"),
 	}
 	if config.OperatorDBPath != "" {
 		databaseDirs = append(databaseDirs, filepath.Dir(config.OperatorDBPath))
@@ -235,7 +237,12 @@ func main() {
 	}()
 	var operatorDB *sql.DB
 	var operatorMasterKey []byte
-	auditStore, err := openAnnualAuditStore(config.AuditDBPath)
+	if config.LegacyAuditDBPath != "" {
+		if err := migrateLegacyAuditDirectory(config.LegacyAuditDBPath, config.AuditDBPath); err != nil {
+			log.Fatal(err)
+		}
+	}
+	auditStore, err := openAnnualAuditStore(config.AuditDBPath, config.DBPassword)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -329,11 +336,27 @@ func main() {
 			log.Printf("Could not set operator database file permissions cleanly: %v", err)
 		}
 	}
+	if config.LegacyTLSCertPath != "" {
+		if err := migrateLegacyServerCertificatePair(
+			db,
+			config.LegacyTLSCertPath,
+			config.LegacyTLSKeyPath,
+			config.TLSCertPath,
+			config.TLSKeyPath,
+		); err != nil {
+			log.Fatal(err)
+		}
+	}
+	certCachePath := filepath.Join(config.DataDir, "cert", "acme-cache")
+	legacyCertCachePath := filepath.Join(filepath.Dir(config.DBPath), "acme-cache")
+	if err := acme.MigrateCache(legacyCertCachePath, certCachePath); err != nil {
+		log.Fatal(err)
+	}
 	serverCerts, err := newServerCertificateManager(
 		db,
 		config.TLSCertPath,
 		config.TLSKeyPath,
-		filepath.Join(filepath.Dir(config.DBPath), "acme-cache"),
+		certCachePath,
 		config.Addr,
 		config.HTTPAddr != "",
 	)
@@ -413,6 +436,7 @@ func main() {
 			secretsDBPath:  config.SecretsDBPath,
 			operatorDBPath: config.OperatorDBPath,
 			auditDBPath:    config.AuditDBPath,
+			dbPassword:     config.DBPassword,
 			masterKey:      masterKey,
 			secretsKey:     secretsMasterKey,
 			operatorKey:    operatorMasterKey,

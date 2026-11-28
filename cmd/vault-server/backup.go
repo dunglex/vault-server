@@ -18,6 +18,7 @@ type serverBackupConfig struct {
 	secretsDBPath  string
 	operatorDBPath string
 	auditDBPath    string
+	dbPassword     string
 	masterKey      []byte
 	secretsKey     []byte
 	operatorKey    []byte
@@ -202,7 +203,7 @@ func (s *server) reopenDatabaseFiles() error {
 			return fmt.Errorf("reopen operator database: %w", err)
 		}
 	}
-	auditStore, err := openAnnualAuditStore(s.backupConfig.auditDBPath)
+	auditStore, err := openAnnualAuditStore(s.backupConfig.auditDBPath, s.backupConfig.dbPassword)
 	if err != nil {
 		_ = db.Close()
 		_ = secretsDB.Close()

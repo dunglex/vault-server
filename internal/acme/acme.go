@@ -1,12 +1,17 @@
 package acme
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -27,6 +32,9 @@ func New(cachePath string, domains []string) (*Manager, error) {
 	if err := os.MkdirAll(cachePath, 0700); err != nil {
 		return nil, fmt.Errorf("create ACME certificate cache: %w", err)
 	}
+	if err := protectCache(cachePath); err != nil {
+		return nil, err
+	}
 	allowedDomains, err := normalizedDomainSet(domains)
 	if err != nil {
 		return nil, err
@@ -40,6 +48,121 @@ func New(cachePath string, domains []string) (*Manager, error) {
 		},
 	}
 	return manager, nil
+}
+
+func MigrateCache(oldPath, newPath string) error {
+	oldAbsolute, err := filepath.Abs(oldPath)
+	if err != nil {
+		return fmt.Errorf("resolve legacy ACME cache path: %w", err)
+	}
+	newAbsolute, err := filepath.Abs(newPath)
+	if err != nil {
+		return fmt.Errorf("resolve ACME cache path: %w", err)
+	}
+	if filepath.Clean(oldAbsolute) == filepath.Clean(newAbsolute) {
+		return nil
+	}
+	oldInfo, err := os.Lstat(oldAbsolute)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect legacy ACME cache: %w", err)
+	}
+	if !oldInfo.IsDir() || oldInfo.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("legacy ACME cache path is not a directory")
+	}
+	entries, err := os.ReadDir(oldAbsolute)
+	if err != nil {
+		return fmt.Errorf("read legacy ACME cache: %w", err)
+	}
+	if err := os.MkdirAll(newAbsolute, 0700); err != nil {
+		return fmt.Errorf("create protected ACME cache: %w", err)
+	}
+	newInfo, err := os.Lstat(newAbsolute)
+	if err != nil {
+		return fmt.Errorf("inspect ACME cache destination: %w", err)
+	}
+	if !newInfo.IsDir() || newInfo.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("ACME cache destination is not a directory")
+	}
+	chmodBestEffort(oldAbsolute, 0700, "legacy ACME cache directory")
+	chmodBestEffort(newAbsolute, 0700, "ACME cache directory")
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil {
+			return fmt.Errorf("inspect legacy ACME cache entry: %w", err)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("legacy ACME cache contains a non-regular file %q", entry.Name())
+		}
+		source := filepath.Join(oldAbsolute, entry.Name())
+		destination := filepath.Join(newAbsolute, entry.Name())
+		chmodBestEffort(source, 0600, "legacy ACME cache file")
+		contents, err := os.ReadFile(source)
+		if err != nil {
+			return fmt.Errorf("read legacy ACME cache file: %w", err)
+		}
+		destinationInfo, err := os.Lstat(destination)
+		if err == nil && !destinationInfo.Mode().IsRegular() {
+			return fmt.Errorf("ACME cache destination is not a regular file: %s", destination)
+		}
+		if existing, err := os.ReadFile(destination); err == nil {
+			if !bytes.Equal(contents, existing) {
+				return fmt.Errorf("ACME cache migration conflict at %s", destination)
+			}
+			chmodBestEffort(destination, 0600, "ACME cache file")
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("inspect ACME cache destination: %w", err)
+		} else {
+			file, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+			if err != nil {
+				return fmt.Errorf("create migrated ACME cache file: %w", err)
+			}
+			_, copyErr := io.Copy(file, bytes.NewReader(contents))
+			syncErr := file.Sync()
+			closeErr := file.Close()
+			if err := errors.Join(copyErr, syncErr, closeErr); err != nil {
+				_ = os.Remove(destination)
+				return fmt.Errorf("write migrated ACME cache file: %w", err)
+			}
+		}
+		if err := os.Remove(source); err != nil {
+			return fmt.Errorf("remove migrated ACME cache file: %w", err)
+		}
+	}
+	if err := os.Remove(oldAbsolute); err != nil {
+		return fmt.Errorf("remove legacy ACME cache directory: %w", err)
+	}
+	return nil
+}
+
+func protectCache(cachePath string) error {
+	chmodBestEffort(cachePath, 0700, "ACME cache directory")
+	return filepath.WalkDir(cachePath, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return fmt.Errorf("inspect ACME cache entry: %w", err)
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return fmt.Errorf("inspect ACME cache entry %s: %w", path, err)
+		}
+		switch {
+		case info.IsDir():
+			chmodBestEffort(path, 0700, "ACME cache directory")
+		case info.Mode().IsRegular():
+			chmodBestEffort(path, 0600, "ACME cache file")
+		default:
+			return fmt.Errorf("ACME cache contains unsupported file %s", path)
+		}
+		return nil
+	})
+}
+
+func chmodBestEffort(path string, mode os.FileMode, description string) {
+	if err := os.Chmod(path, mode); err != nil {
+		log.Printf("WARNING: could not restrict %s permissions at %s: %v", description, path, err)
+	}
 }
 
 func (m *Manager) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {

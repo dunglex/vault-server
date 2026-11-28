@@ -53,8 +53,13 @@ func TestLoadServerConfigAppliesEnvFileEnvironmentAndFlagPrecedence(t *testing.T
 		config.AuditDBPath != filepath.Join(dir, "audit.db") {
 		t.Fatalf("database paths = app:%q secrets:%q operators:%q audit:%q", config.DBPath, config.SecretsDBPath, config.OperatorDBPath, config.AuditDBPath)
 	}
-	if config.TLSCertPath != filepath.Join(dir, "server.crt") || config.TLSKeyPath != filepath.Join(dir, "server.key") {
+	if config.TLSCertPath != filepath.Join(dir, "file-data", "cert", "server.crt") ||
+		config.TLSKeyPath != filepath.Join(dir, "file-data", "cert", "server.key") {
 		t.Fatalf("default TLS paths = %q / %q", config.TLSCertPath, config.TLSKeyPath)
+	}
+	if config.LegacyTLSCertPath != filepath.Join(dir, "server.crt") ||
+		config.LegacyTLSKeyPath != filepath.Join(dir, "server.key") {
+		t.Fatalf("legacy TLS paths = %q / %q", config.LegacyTLSCertPath, config.LegacyTLSKeyPath)
 	}
 	if config.DBPassword != "from-process" || config.SetupKey != "process-setup-key" {
 		t.Fatalf("process environment precedence failed: password %q, setup key %q", config.DBPassword, config.SetupKey)
@@ -132,6 +137,20 @@ func TestLoadServerConfigDefaultsBackupBesideData(t *testing.T) {
 	}
 	if config.BackupDir != filepath.Join(string(filepath.Separator), "backup") {
 		t.Fatalf("default backup directory = %q, want /backup", config.BackupDir)
+	}
+	if config.AuditDBPath != filepath.Join(string(filepath.Separator), "data", "audit", "audit.db") {
+		t.Fatalf("default audit database path = %q, want /data/audit/audit.db", config.AuditDBPath)
+	}
+	if config.LegacyAuditDBPath != filepath.Join(filepath.Dir(config.DBPath), "audit.db") {
+		t.Fatalf("legacy audit database path = %q, want beside the main database", config.LegacyAuditDBPath)
+	}
+	if config.TLSCertPath != filepath.Join(string(filepath.Separator), "data", "cert", "server.crt") ||
+		config.TLSKeyPath != filepath.Join(string(filepath.Separator), "data", "cert", "server.key") {
+		t.Fatalf("default TLS paths = %q / %q, want under /data/cert", config.TLSCertPath, config.TLSKeyPath)
+	}
+	if config.LegacyTLSCertPath != filepath.Join(filepath.Dir(config.DBPath), "server.crt") ||
+		config.LegacyTLSKeyPath != filepath.Join(filepath.Dir(config.DBPath), "server.key") {
+		t.Fatalf("legacy TLS paths = %q / %q, want beside the main database", config.LegacyTLSCertPath, config.LegacyTLSKeyPath)
 	}
 }
 

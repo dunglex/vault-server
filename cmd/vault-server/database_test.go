@@ -542,7 +542,7 @@ func TestHealthChecksConfiguredDatabases(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			auditStore, err := openAnnualAuditStore(filepath.Join(dir, "audit.db"))
+			auditStore, err := openAnnualAuditStore(filepath.Join(dir, "audit.db"), auditTestPassword)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -610,7 +610,7 @@ func TestHealthChecksConfiguredDatabases(t *testing.T) {
 
 func TestOpenAuditDatabaseIsSeparateAndQueryable(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.db")
-	db, err := openAuditDatabase(path)
+	db, err := openAuditDatabase(path, auditTestPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -634,8 +634,13 @@ func TestOpenAuditDatabaseIsSeparateAndQueryable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(string(contents), "SQLite format 3\x00") {
-		t.Fatal("audit database is not plaintext SQLite")
+	if strings.HasPrefix(string(contents), "SQLite format 3\x00") {
+		t.Fatal("audit database is plaintext SQLite")
+	}
+	if info, err := os.Stat(path + ".key"); err != nil {
+		t.Fatal(err)
+	} else if info.Mode().Perm() != 0600 {
+		t.Fatalf("audit key permissions = %04o, want 0600", info.Mode().Perm())
 	}
 }
 

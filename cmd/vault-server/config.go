@@ -25,8 +25,11 @@ type serverConfig struct {
 	SecretsDBPath      string
 	OperatorDBPath     string
 	AuditDBPath        string
+	LegacyAuditDBPath  string
 	TLSCertPath        string
 	TLSKeyPath         string
+	LegacyTLSCertPath  string
+	LegacyTLSKeyPath   string
 	DBPassword         string
 	AllowPlaintextDB   bool
 	LogAPIDBMetrics    bool
@@ -59,7 +62,7 @@ func loadServerConfig(args []string) (serverConfig, error) {
 	flags.StringVar(&config.BackupDir, "backup-dir", envDefault("VAULT_SERVER_BACKUP_DIR", ""), "directory for scheduled server backups")
 	flags.StringVar(&config.SecretsDBPath, "secrets-db", envDefault("VAULT_SERVER_SECRETS_DB", ""), "path to encrypted secrets database")
 	flags.StringVar(&config.OperatorDBPath, "operator-db", envDefault("VAULT_SERVER_OPERATOR_DB", ""), "optional path to encrypted operator database (enables operator accounts)")
-	flags.StringVar(&config.AuditDBPath, "audit-db", envDefault("VAULT_SERVER_AUDIT_DB", ""), "path to plaintext audit database file (default: alongside main database)")
+	flags.StringVar(&config.AuditDBPath, "audit-db", envDefault("VAULT_SERVER_AUDIT_DB", ""), "path to encrypted audit database base file (default: <data-dir>/audit/audit.db)")
 	flags.StringVar(&config.TLSCertPath, "tls-cert", envDefault("VAULT_SERVER_TLS_CERT", ""), "path to TLS certificate PEM")
 	flags.StringVar(&config.TLSKeyPath, "tls-key", envDefault("VAULT_SERVER_TLS_KEY", ""), "path to TLS private key PEM")
 	flags.StringVar(&config.DBPassword, "db-password", envDefault("VAULT_SERVER_DB_PASSWORD", ""), "password used to decrypt the database key file")
@@ -121,8 +124,10 @@ func loadServerConfig(args []string) (serverConfig, error) {
 		}
 	}
 	if config.TLSCertPath == "" {
-		config.TLSCertPath = filepath.Join(filepath.Dir(config.DBPath), "server.crt")
-		config.TLSKeyPath = filepath.Join(filepath.Dir(config.DBPath), "server.key")
+		config.LegacyTLSCertPath = filepath.Join(filepath.Dir(config.DBPath), "server.crt")
+		config.LegacyTLSKeyPath = filepath.Join(filepath.Dir(config.DBPath), "server.key")
+		config.TLSCertPath = filepath.Join(config.DataDir, "cert", "server.crt")
+		config.TLSKeyPath = filepath.Join(config.DataDir, "cert", "server.key")
 	}
 	if config.TLSCertPath, err = absoluteCleanPath(config.TLSCertPath); err != nil {
 		return serverConfig{}, fmt.Errorf("resolve TLS certificate path: %w", err)
@@ -133,7 +138,11 @@ func loadServerConfig(args []string) (serverConfig, error) {
 
 	config.AuditDBPath = strings.TrimSpace(config.AuditDBPath)
 	if config.AuditDBPath == "" {
-		config.AuditDBPath = filepath.Join(filepath.Dir(config.DBPath), "audit.db")
+		config.LegacyAuditDBPath = filepath.Join(filepath.Dir(config.DBPath), "audit.db")
+		config.AuditDBPath = filepath.Join(config.DataDir, "audit", "audit.db")
+		if config.LegacyAuditDBPath, err = absoluteCleanPath(config.LegacyAuditDBPath); err != nil {
+			return serverConfig{}, fmt.Errorf("resolve legacy audit database path: %w", err)
+		}
 	}
 	if config.AuditDBPath, err = absoluteCleanPath(config.AuditDBPath); err != nil {
 		return serverConfig{}, fmt.Errorf("resolve audit database path: %w", err)
@@ -149,6 +158,11 @@ func loadServerConfig(args []string) (serverConfig, error) {
 			config.OperatorDBPath == config.SecretsDBPath ||
 			config.OperatorDBPath == config.AuditDBPath) {
 		return serverConfig{}, fmt.Errorf("operator database path must differ from the app, secrets, and audit database paths")
+	}
+	if config.LegacyAuditDBPath == config.DBPath ||
+		config.LegacyAuditDBPath == config.SecretsDBPath ||
+		(config.OperatorDBPath != "" && config.LegacyAuditDBPath == config.OperatorDBPath) {
+		config.LegacyAuditDBPath = ""
 	}
 	config.TrustedProxyRanges, err = parseTrustedProxies(*trustedProxies)
 	if err != nil {

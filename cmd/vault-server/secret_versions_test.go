@@ -184,7 +184,7 @@ func TestSecretVersionsCASDeleteRestoreAndDestroy(t *testing.T) {
 
 func TestKVVersionAPIWritesReadsMetadataAndRestores(t *testing.T) {
 	s := newOperatorTestServer(t)
-	auditStore, err := openAnnualAuditStore(filepath.Join(t.TempDir(), "audit.db"))
+	auditStore, err := openAnnualAuditStore(filepath.Join(t.TempDir(), "audit.db"), auditTestPassword)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -592,12 +592,36 @@ func allowDuplicateAPITokenNames(db *sql.DB) error {
 	return tx.Commit()
 }
 
-func openAuditDatabase(path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite3", path+"?_journal_mode=WAL&_busy_timeout=5000&_foreign_keys=1")
+func openAuditDatabase(path, password string) (*sql.DB, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return nil, fmt.Errorf("create audit database directory: %w", err)
+	}
+	if plaintext, err := isPlaintextSQLite(path); err != nil {
+		return nil, fmt.Errorf("inspect audit database: %w", err)
+	} else if plaintext {
+		return nil, fmt.Errorf("audit database %s is plaintext and must be migrated before opening", path)
+	}
+	key, err := loadOrCreateKey(path+".key", password)
+	if err != nil {
+		return nil, fmt.Errorf("load audit database key: %w", err)
+	}
+	if err := os.Chmod(path+".key", 0600); err != nil {
+		return nil, fmt.Errorf("restrict audit database key permissions: %w", err)
+	}
+	return openAuditDatabaseWithKey(path, key)
+}
+
+func openAuditDatabaseWithKey(path string, key []byte) (*sql.DB, error) {
+	dsn := path + "?_crypto_key=" + hex.EncodeToString(key) + "&_journal_mode=WAL&_busy_timeout=5000&_foreign_keys=1"
+	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	if _, err := db.Exec(`
 		CREATE TABLE IF NOT EXISTS audit_events (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,

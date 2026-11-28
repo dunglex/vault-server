@@ -28,10 +28,14 @@ def main() -> None:
         )
         require(mode(server.path / "vault-secrets.db.key") == 0o600, "secrets key permissions")
         print("PASS: separate secrets database is encrypted")
-        audit_path = server.path / f"audit-{time.gmtime().tm_year}.db"
+        audit_dir = server.path / "audit"
+        require(mode(audit_dir) == 0o700, "audit directory permissions")
+        audit_path = audit_dir / f"audit-{time.gmtime().tm_year}.db"
         require(mode(audit_path) == 0o600, "audit database permissions")
-        require(audit_path.read_bytes().startswith(b"SQLite format 3\0"), "audit database is not plaintext")
-        print("PASS: separate plaintext audit database")
+        require(not audit_path.read_bytes().startswith(b"SQLite format 3\0"), "audit database is plaintext")
+        audit_key_path = audit_path.with_suffix(audit_path.suffix + ".key")
+        require(mode(audit_key_path) == 0o600, "audit key permissions")
+        print("PASS: separate encrypted audit database and protected key")
 
         server.setup()
         server.login()
@@ -106,8 +110,12 @@ def main() -> None:
             require("vault-server/data/vault-secrets.db" in names, "server backup omitted secrets database")
             require("vault-server/data/vault-secrets.db.key" in names, "server backup omitted secrets key")
             require(
-                any(name.startswith("vault-server/data/audit-") and name.endswith(".db") for name in names),
+                any(name.startswith("vault-server/data/audit/audit-") and name.endswith(".db") for name in names),
                 "server backup omitted annual audit database",
+            )
+            require(
+                any(name.startswith("vault-server/data/audit/audit-") and name.endswith(".db.key") for name in names),
+                "server backup omitted annual audit database key",
             )
             require("vault-server/manifest.txt" in names, "server backup omitted SHA-256 manifest")
         print("PASS: scheduler creates complete protected archive")

@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -27,6 +28,7 @@ type auditStore struct {
 	submitMu   sync.RWMutex
 	closeOnce  sync.Once
 	basePath   string
+	password   string
 	activeDB   *sql.DB
 	activeYear int
 	writeQueue chan *auditWriteRequest
@@ -56,8 +58,17 @@ type auditWriteResult struct {
 	queryCount   int
 }
 
-func openAnnualAuditStore(basePath string) (*auditStore, error) {
-	if err := migrateLegacyAuditDatabase(basePath); err != nil {
+func openAnnualAuditStore(basePath, password string) (*auditStore, error) {
+	if err := os.MkdirAll(filepath.Dir(basePath), 0700); err != nil {
+		return nil, fmt.Errorf("create audit database directory: %w", err)
+	}
+	if err := os.Chmod(filepath.Dir(basePath), 0700); err != nil {
+		return nil, fmt.Errorf("restrict audit database directory permissions: %w", err)
+	}
+	if err := migratePlaintextAnnualAuditDatabases(basePath, password); err != nil {
+		return nil, err
+	}
+	if err := migrateLegacyAuditDatabase(basePath, password); err != nil {
 		return nil, err
 	}
 
@@ -66,7 +77,7 @@ func openAnnualAuditStore(basePath string) (*auditStore, error) {
 	if err := os.Chmod(path, 0600); err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("restrict active audit database permissions: %w", err)
 	}
-	db, err := openAuditDatabase(path)
+	db, err := openAuditDatabase(path, password)
 	if err != nil {
 		return nil, fmt.Errorf("open active audit database for %d: %w", year, err)
 	}
@@ -77,6 +88,7 @@ func openAnnualAuditStore(basePath string) (*auditStore, error) {
 
 	store := &auditStore{
 		basePath:   basePath,
+		password:   password,
 		activeDB:   db,
 		activeYear: year,
 		writeQueue: make(chan *auditWriteRequest, auditQueueCapacity),
@@ -96,64 +108,130 @@ func annualAuditPath(basePath string, year int) string {
 	return filepath.Join(filepath.Dir(basePath), fmt.Sprintf("%s-%04d%s", name, year, extension))
 }
 
-func migrateLegacyAuditDatabase(path string) error {
-	if _, err := os.Stat(path); os.IsNotExist(err) {
+func migrateLegacyAuditDirectory(oldBasePath, newBasePath string) error {
+	oldDir, err := filepath.Abs(filepath.Dir(oldBasePath))
+	if err != nil {
+		return fmt.Errorf("resolve legacy audit directory: %w", err)
+	}
+	newDir, err := filepath.Abs(filepath.Dir(newBasePath))
+	if err != nil {
+		return fmt.Errorf("resolve audit directory: %w", err)
+	}
+	if filepath.Clean(oldDir) == filepath.Clean(newDir) {
 		return nil
-	} else if err != nil {
+	}
+
+	entries, err := os.ReadDir(oldDir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("list legacy audit directory: %w", err)
+	}
+	oldName := filepath.Base(oldBasePath)
+	extension := filepath.Ext(oldName)
+	prefix := strings.TrimSuffix(oldName, extension) + "-"
+	var databases []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if name == oldName || isAnnualAuditName(name, prefix, extension) {
+			databases = append(databases, name)
+		}
+	}
+	if len(databases) == 0 {
+		return nil
+	}
+	if err := os.MkdirAll(newDir, 0700); err != nil {
+		return fmt.Errorf("create audit directory: %w", err)
+	}
+	if err := os.Chmod(newDir, 0700); err != nil {
+		return fmt.Errorf("restrict audit directory permissions: %w", err)
+	}
+	for _, name := range databases {
+		source := filepath.Join(oldDir, name)
+		destination := filepath.Join(newDir, name)
+		for _, suffix := range []string{"", ".key", "-wal", "-shm", "-journal"} {
+			from := source + suffix
+			if _, err := os.Lstat(from); os.IsNotExist(err) {
+				continue
+			} else if err != nil {
+				return fmt.Errorf("inspect legacy audit file: %w", err)
+			}
+			to := destination + suffix
+			if _, err := os.Lstat(to); err == nil {
+				return fmt.Errorf("legacy audit migration conflict: destination %s already exists", to)
+			} else if !os.IsNotExist(err) {
+				return fmt.Errorf("inspect audit migration destination: %w", err)
+			}
+		}
+	}
+	for _, name := range databases {
+		source := filepath.Join(oldDir, name)
+		destination := filepath.Join(newDir, name)
+		for _, suffix := range []string{"", ".key", "-wal", "-shm", "-journal"} {
+			from := source + suffix
+			if _, err := os.Lstat(from); os.IsNotExist(err) {
+				continue
+			} else if err != nil {
+				return fmt.Errorf("inspect legacy audit file: %w", err)
+			}
+			to := destination + suffix
+			if err := os.Rename(from, to); err != nil {
+				return fmt.Errorf("move legacy audit file into audit directory: %w", err)
+			}
+			if suffix == "" || suffix == ".key" {
+				if err := os.Chmod(to, 0600); err != nil {
+					return fmt.Errorf("restrict migrated audit file permissions: %w", err)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func isAnnualAuditName(name, prefix, extension string) bool {
+	if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, extension) {
+		return false
+	}
+	year := strings.TrimSuffix(strings.TrimPrefix(name, prefix), extension)
+	if len(year) != 4 {
+		return false
+	}
+	_, err := strconv.Atoi(year)
+	return err == nil
+}
+
+func migrateLegacyAuditDatabase(path, password string) error {
+	plaintext, err := isPlaintextSQLite(path)
+	if err != nil {
 		return fmt.Errorf("inspect legacy audit database: %w", err)
 	}
-
-	legacyDB, err := openAuditDatabaseReadOnly(path)
-	if err == nil {
-		var markerExists int
-		if queryErr := legacyDB.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'audit_store_migrations'").Scan(&markerExists); queryErr != nil {
-			_ = legacyDB.Close()
-			return fmt.Errorf("inspect legacy audit migration state: %w", queryErr)
-		}
-		if markerExists != 0 {
-			var migrated int
-			queryErr := legacyDB.QueryRow("SELECT migrated FROM audit_store_migrations WHERE name = 'annual-audit-v1'").Scan(&migrated)
-			_ = legacyDB.Close()
-			if queryErr == nil && migrated == 1 {
-				if err := os.Chmod(path, 0400); err != nil {
-					return fmt.Errorf("make migrated legacy audit database read-only: %w", err)
-				}
-				return nil
-			}
-			if queryErr != nil && queryErr != sql.ErrNoRows {
-				return fmt.Errorf("read legacy audit migration state: %w", queryErr)
-			}
-			legacyDB = nil
-		} else {
-			_ = legacyDB.Close()
-			legacyDB = nil
+	if !plaintext {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("inspect legacy audit database: %w", err)
 		}
 	}
-	if legacyDB == nil {
-		legacyDB, err = openAuditDatabase(path)
-		if err != nil {
-			return fmt.Errorf("open legacy audit database for migration: %w", err)
-		}
-	} else if err != nil {
-		return fmt.Errorf("open legacy audit database read-only: %w", err)
+	var legacyDB *sql.DB
+	if plaintext {
+		legacyDB, err = openPlaintextAuditDatabase(path, true)
+	} else {
+		legacyDB, err = openAuditDatabaseReadOnly(path, password)
 	}
-	defer legacyDB.Close()
-
-	if _, err := legacyDB.Exec(`CREATE TABLE IF NOT EXISTS audit_store_migrations (
-		name TEXT PRIMARY KEY,
-		migrated INTEGER NOT NULL
-	)`); err != nil {
-		return fmt.Errorf("prepare legacy audit migration: %w", err)
+	if err != nil {
+		return fmt.Errorf("open legacy audit database: %w", err)
 	}
-
 	rows, err := legacyDB.Query(`
 		SELECT id, created_at, action, outcome, actor, client_ip, source, resource, detail
-		FROM audit_events
-		ORDER BY created_at, id`)
+		FROM audit_events ORDER BY created_at, id`)
 	if err != nil {
+		_ = legacyDB.Close()
 		return fmt.Errorf("read legacy audit events: %w", err)
 	}
-
 	var targetYear int
 	var targetDB *sql.DB
 	var targetTx *sql.Tx
@@ -179,6 +257,7 @@ func migrateLegacyAuditDatabase(path string) error {
 		var action, outcome, actor, clientIP, source, resource, detail string
 		if err := rows.Scan(&id, &createdAt, &action, &outcome, &actor, &clientIP, &source, &resource, &detail); err != nil {
 			_ = rows.Close()
+			_ = legacyDB.Close()
 			_ = closeTarget()
 			return fmt.Errorf("scan legacy audit event: %w", err)
 		}
@@ -186,74 +265,290 @@ func migrateLegacyAuditDatabase(path string) error {
 		if targetDB == nil || year != targetYear {
 			if err := closeTarget(); err != nil {
 				_ = rows.Close()
+				_ = legacyDB.Close()
 				return fmt.Errorf("commit migrated audit events: %w", err)
 			}
 			targetYear = year
 			targetPath := annualAuditPath(path, year)
-			if err := os.Chmod(targetPath, 0600); err != nil && !os.IsNotExist(err) {
-				_ = rows.Close()
-				return fmt.Errorf("prepare annual audit database permissions: %w", err)
-			}
-			targetDB, err = openAuditDatabase(targetPath)
+			targetDB, err = openAuditDatabase(targetPath, password)
 			if err != nil {
 				_ = rows.Close()
+				_ = legacyDB.Close()
 				return fmt.Errorf("open annual audit database for %d: %w", year, err)
 			}
 			targetTx, err = targetDB.Begin()
 			if err != nil {
 				_ = rows.Close()
+				_ = legacyDB.Close()
 				_ = targetDB.Close()
 				return fmt.Errorf("begin annual audit migration for %d: %w", year, err)
 			}
 		}
-		if _, err := targetTx.Exec(`
+		result, err := targetTx.Exec(`
 			INSERT OR IGNORE INTO audit_events(id, created_at, action, outcome, actor, client_ip, source, resource, detail)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			id, createdAt, action, outcome, actor, clientIP, source, resource, detail,
-		); err != nil {
+		)
+		if err != nil {
 			_ = rows.Close()
 			_ = targetTx.Rollback()
 			_ = targetDB.Close()
 			return fmt.Errorf("migrate legacy audit event %d: %w", id, err)
 		}
+		inserted, err := result.RowsAffected()
+		if err != nil {
+			_ = rows.Close()
+			_ = targetTx.Rollback()
+			_ = targetDB.Close()
+			return fmt.Errorf("check legacy audit event migration: %w", err)
+		}
+		if inserted == 0 {
+			var existingCreatedAt int64
+			var existingAction, existingOutcome, existingActor, existingClientIP, existingSource, existingResource, existingDetail string
+			err := targetTx.QueryRow(`
+				SELECT created_at, action, outcome, actor, client_ip, source, resource, detail
+				FROM audit_events WHERE id = ?`, id,
+			).Scan(
+				&existingCreatedAt, &existingAction, &existingOutcome, &existingActor,
+				&existingClientIP, &existingSource, &existingResource, &existingDetail,
+			)
+			if err != nil {
+				_ = rows.Close()
+				_ = targetTx.Rollback()
+				_ = targetDB.Close()
+				return fmt.Errorf("verify existing audit event during migration: %w", err)
+			}
+			if existingCreatedAt != createdAt || existingAction != action || existingOutcome != outcome ||
+				existingActor != actor || existingClientIP != clientIP || existingSource != source ||
+				existingResource != resource || existingDetail != detail {
+				if _, err := targetTx.Exec(`
+					INSERT INTO audit_events(created_at, action, outcome, actor, client_ip, source, resource, detail)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+					createdAt, action, outcome, actor, clientIP, source, resource, detail,
+				); err != nil {
+					_ = rows.Close()
+					_ = targetTx.Rollback()
+					_ = targetDB.Close()
+					return fmt.Errorf("preserve conflicting legacy audit event: %w", err)
+				}
+			}
+		}
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
+		_ = legacyDB.Close()
 		_ = closeTarget()
 		return fmt.Errorf("iterate legacy audit events: %w", err)
 	}
 	if err := rows.Close(); err != nil {
+		_ = legacyDB.Close()
 		_ = closeTarget()
 		return fmt.Errorf("close legacy audit events: %w", err)
 	}
 	if err := closeTarget(); err != nil {
+		_ = legacyDB.Close()
 		return fmt.Errorf("commit migrated audit events: %w", err)
-	}
-
-	if _, err := legacyDB.Exec(`
-		INSERT INTO audit_store_migrations(name, migrated) VALUES ('annual-audit-v1', 1)
-		ON CONFLICT(name) DO UPDATE SET migrated = 1`); err != nil {
-		return fmt.Errorf("mark legacy audit migration complete: %w", err)
-	}
-	if _, err := legacyDB.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
-		return fmt.Errorf("checkpoint legacy audit database: %w", err)
 	}
 	if err := legacyDB.Close(); err != nil {
 		return fmt.Errorf("close legacy audit database: %w", err)
 	}
-	if err := os.Chmod(path, 0400); err != nil {
-		return fmt.Errorf("make legacy audit database read-only: %w", err)
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal", ".key"} {
+		if err := os.Remove(path + suffix); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove migrated legacy audit file: %w", err)
+		}
 	}
 	return nil
 }
 
-func openAuditDatabaseReadOnly(path string) (*sql.DB, error) {
+func migratePlaintextAnnualAuditDatabases(basePath, password string) error {
+	dir := filepath.Dir(basePath)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("list audit databases: %w", err)
+	}
+	baseName := filepath.Base(basePath)
+	extension := filepath.Ext(baseName)
+	prefix := strings.TrimSuffix(baseName, extension) + "-"
+	for _, entry := range entries {
+		if entry.IsDir() || !isAnnualAuditName(entry.Name(), prefix, extension) {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		plaintext, err := isPlaintextSQLite(path)
+		if err != nil {
+			return fmt.Errorf("inspect annual audit database %s: %w", path, err)
+		}
+		if plaintext {
+			if err := encryptLegacyAnnualAuditDatabase(path, password); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func encryptLegacyAnnualAuditDatabase(path, password string) error {
+	key, err := loadOrCreateKey(path+".key", password)
+	if err != nil {
+		return fmt.Errorf("create annual audit database key: %w", err)
+	}
+	if err := os.Chmod(path+".key", 0600); err != nil {
+		return fmt.Errorf("restrict annual audit database key permissions: %w", err)
+	}
+	source, err := openPlaintextAuditDatabase(path, true)
+	if err != nil {
+		return fmt.Errorf("open plaintext annual audit database: %w", err)
+	}
+	tempPath := path + ".encrypted-tmp"
+	if _, err := os.Lstat(tempPath); err == nil {
+		_ = source.Close()
+		return fmt.Errorf("temporary audit migration file already exists: %s", tempPath)
+	} else if !os.IsNotExist(err) {
+		_ = source.Close()
+		return fmt.Errorf("inspect temporary audit migration file: %w", err)
+	}
+	target, err := openAuditDatabaseWithKey(tempPath, key)
+	if err != nil {
+		_ = source.Close()
+		return fmt.Errorf("create encrypted annual audit database: %w", err)
+	}
+	if err := copyAuditEvents(source, target); err != nil {
+		_ = source.Close()
+		_ = target.Close()
+		_ = os.Remove(tempPath)
+		return fmt.Errorf("copy annual audit events: %w", err)
+	}
+	if _, err := target.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		_ = source.Close()
+		_ = target.Close()
+		_ = os.Remove(tempPath)
+		return fmt.Errorf("checkpoint encrypted annual audit database: %w", err)
+	}
+	if err := source.Close(); err != nil {
+		_ = target.Close()
+		_ = os.Remove(tempPath)
+		return fmt.Errorf("close plaintext annual audit database: %w", err)
+	}
+	if err := target.Close(); err != nil {
+		_ = os.Remove(tempPath)
+		return fmt.Errorf("close encrypted annual audit database: %w", err)
+	}
+	if err := os.Chmod(tempPath, 0600); err != nil {
+		_ = os.Remove(tempPath)
+		return fmt.Errorf("restrict encrypted annual audit database permissions: %w", err)
+	}
+	legacyPath := path + ".plaintext-migrated"
+	if _, err := os.Lstat(legacyPath); err == nil {
+		_ = os.Remove(tempPath)
+		return fmt.Errorf("legacy audit migration file already exists: %s", legacyPath)
+	} else if !os.IsNotExist(err) {
+		_ = os.Remove(tempPath)
+		return fmt.Errorf("inspect legacy audit migration file: %w", err)
+	}
+	var staged []string
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		from := path + suffix
+		if _, err := os.Lstat(from); os.IsNotExist(err) {
+			continue
+		} else if err != nil {
+			_ = os.Remove(tempPath)
+			return fmt.Errorf("inspect plaintext annual audit database files: %w", err)
+		}
+		if err := os.Rename(from, legacyPath+suffix); err != nil {
+			for _, moved := range staged {
+				_ = os.Rename(legacyPath+moved, path+moved)
+			}
+			_ = os.Remove(tempPath)
+			return fmt.Errorf("stage plaintext annual audit database: %w", err)
+		}
+		staged = append(staged, suffix)
+	}
+	if err := os.Rename(tempPath, path); err != nil {
+		for _, suffix := range staged {
+			_ = os.Rename(legacyPath+suffix, path+suffix)
+		}
+		_ = os.Remove(tempPath)
+		return fmt.Errorf("install encrypted annual audit database: %w", err)
+	}
+	for _, suffix := range staged {
+		if err := os.Remove(legacyPath + suffix); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove migrated plaintext audit database: %w", err)
+		}
+	}
+	return nil
+}
+
+func copyAuditEvents(source, target *sql.DB) error {
+	rows, err := source.Query(`
+		SELECT id, created_at, action, outcome, actor, client_ip, source, resource, detail
+		FROM audit_events ORDER BY created_at, id`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	tx, err := target.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for rows.Next() {
+		var id, createdAt int64
+		var action, outcome, actor, clientIP, sourceName, resource, detail string
+		if err := rows.Scan(&id, &createdAt, &action, &outcome, &actor, &clientIP, &sourceName, &resource, &detail); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`
+			INSERT OR IGNORE INTO audit_events(id, created_at, action, outcome, actor, client_ip, source, resource, detail)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, createdAt, action, outcome, actor, clientIP, sourceName, resource, detail,
+		); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func openPlaintextAuditDatabase(path string, readOnly bool) (*sql.DB, error) {
+	u := &url.URL{Scheme: "file", Path: path}
+	query := u.Query()
+	if readOnly {
+		query.Set("mode", "ro")
+		query.Set("_query_only", "1")
+	}
+	query.Set("_busy_timeout", "5000")
+	query.Set("_foreign_keys", "1")
+	u.RawQuery = query.Encode()
+	db, err := sql.Open("sqlite3", u.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func openAuditDatabaseReadOnly(path, password string) (*sql.DB, error) {
+	keyContents, err := os.ReadFile(path + ".key")
+	if err != nil {
+		return nil, fmt.Errorf("read audit database key: %w", err)
+	}
+	key, err := decryptKeyFile(keyContents, password)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt audit database key: %w", err)
+	}
 	u := &url.URL{Scheme: "file", Path: path}
 	query := u.Query()
 	query.Set("mode", "ro")
 	query.Set("_query_only", "1")
 	query.Set("_busy_timeout", "5000")
 	query.Set("_foreign_keys", "1")
+	query.Set("_crypto_key", hex.EncodeToString(key))
 	u.RawQuery = query.Encode()
 	db, err := sql.Open("sqlite3", u.String())
 	if err != nil {
@@ -280,7 +575,7 @@ func (s *auditStore) sealOlderDatabases(currentYear int) error {
 		if err := os.Chmod(path, 0400); err != nil {
 			return fmt.Errorf("make archived audit database %d read-only: %w", year, err)
 		}
-		db, err := openAuditDatabaseReadOnly(path)
+		db, err := openAuditDatabaseReadOnly(path, s.password)
 		if err == nil {
 			if err := db.Close(); err != nil {
 				return fmt.Errorf("close archived audit database %d: %w", year, err)
@@ -290,7 +585,7 @@ func (s *auditStore) sealOlderDatabases(currentYear int) error {
 		if err := os.Chmod(path, 0600); err != nil {
 			return fmt.Errorf("prepare archived audit database %d for recovery: %w", year, err)
 		}
-		db, err = openAuditDatabase(path)
+		db, err = openAuditDatabase(path, s.password)
 		if err != nil {
 			return fmt.Errorf("open archived audit database %d for recovery: %w", year, err)
 		}
@@ -369,7 +664,7 @@ func (s *auditStore) withYear(year int, fn func(*sql.DB) error) error {
 	} else if err != nil {
 		return fmt.Errorf("inspect audit database for %d: %w", year, err)
 	}
-	db, err := openAuditDatabaseReadOnly(path)
+	db, err := openAuditDatabaseReadOnly(path, s.password)
 	if err != nil {
 		return fmt.Errorf("open read-only audit database for %d: %w", year, err)
 	}
@@ -400,7 +695,7 @@ func (s *auditStore) rotateLocked(year int) error {
 	if err := os.Chmod(path, 0600); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("prepare audit database for %d: %w", year, err)
 	}
-	db, err := openAuditDatabase(path)
+	db, err := openAuditDatabase(path, s.password)
 	if err != nil {
 		return fmt.Errorf("open audit database for %d: %w", year, err)
 	}

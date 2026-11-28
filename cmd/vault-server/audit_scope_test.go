@@ -34,7 +34,7 @@ func TestOperatorAuditEventsAreFilteredBySecretMounts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	auditStore, err := openAnnualAuditStore(filepath.Join(t.TempDir(), "audit.db"))
+	auditStore, err := openAnnualAuditStore(filepath.Join(t.TempDir(), "audit.db"), auditTestPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestOperatorAuditRequiresSecuritySetting(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	auditStore, err := openAnnualAuditStore(filepath.Join(t.TempDir(), "audit.db"))
+	auditStore, err := openAnnualAuditStore(filepath.Join(t.TempDir(), "audit.db"), auditTestPassword)
 	if err != nil {
 		t.Fatal(err)
 	}

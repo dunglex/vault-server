@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
@@ -12,11 +13,112 @@ import (
 	"time"
 )
 
+const auditTestPassword = "test-audit-database-password"
+
+func TestAnnualAuditDatabasesUseDifferentKeys(t *testing.T) {
+	basePath := filepath.Join(t.TempDir(), "audit.db")
+	currentYear := time.Now().UTC().Year()
+	currentPath := annualAuditPath(basePath, currentYear)
+	pastPath := annualAuditPath(basePath, currentYear-1)
+	for _, path := range []string{currentPath, pastPath} {
+		db, err := openAuditDatabase(path, auditTestPassword)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	currentKey, err := loadOrCreateKey(currentPath+".key", auditTestPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pastKey, err := loadOrCreateKey(pastPath+".key", auditTestPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(currentKey, pastKey) {
+		t.Fatal("annual audit databases reused the same encryption key")
+	}
+}
+
+func TestLegacyAuditFilesMoveIntoAuditDirectoryAndRemainReadable(t *testing.T) {
+	dir := t.TempDir()
+	oldBasePath := filepath.Join(dir, "audit.db")
+	newBasePath := filepath.Join(dir, "data", "audit", "audit.db")
+	year := time.Now().UTC().Year() - 2
+	oldAnnualPath := annualAuditPath(oldBasePath, year)
+	legacyDB, err := sql.Open("sqlite3", oldAnnualPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacyDB.Exec(`CREATE TABLE audit_events (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		created_at INTEGER NOT NULL,
+		action TEXT NOT NULL,
+		outcome TEXT NOT NULL,
+		actor TEXT NOT NULL,
+		client_ip TEXT NOT NULL,
+		source TEXT NOT NULL,
+		resource TEXT NOT NULL,
+		detail TEXT NOT NULL
+	)`); err != nil {
+		t.Fatal(err)
+	}
+	createdAt := time.Date(year, time.January, 2, 0, 0, 0, 0, time.UTC).Unix()
+	if _, err := legacyDB.Exec(`
+		INSERT INTO audit_events(created_at, action, outcome, actor, client_ip, source, resource, detail)
+		VALUES (?, 'read', 'success', 'admin', '127.0.0.1', 'web', 'migrated', '')`, createdAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacyDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := migrateLegacyAuditDirectory(oldBasePath, newBasePath); err != nil {
+		t.Fatal(err)
+	}
+	movedPath := annualAuditPath(newBasePath, year)
+	if _, err := os.Stat(oldAnnualPath); !os.IsNotExist(err) {
+		t.Fatalf("legacy annual audit database still exists: %v", err)
+	}
+	store, err := openAnnualAuditStore(newBasePath, auditTestPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var count int
+	if err := store.withYear(year, func(db *sql.DB) error {
+		return db.QueryRow("SELECT COUNT(*) FROM audit_events WHERE resource = 'migrated'").Scan(&count)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("migrated event count = %d, want 1", count)
+	}
+	if plaintext, err := isPlaintextSQLite(movedPath); err != nil || plaintext {
+		t.Fatalf("moved annual audit database plaintext=%v err=%v", plaintext, err)
+	}
+}
+
 func TestAnnualAuditStoreMigratesLegacyEventsAndSealsPastYears(t *testing.T) {
 	dir := t.TempDir()
 	basePath := filepath.Join(dir, "audit.db")
-	legacyDB, err := openAuditDatabase(basePath)
+	legacyDB, err := sql.Open("sqlite3", basePath)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacyDB.Exec(`CREATE TABLE audit_events (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		created_at INTEGER NOT NULL,
+		action TEXT NOT NULL,
+		outcome TEXT NOT NULL,
+		actor TEXT NOT NULL,
+		client_ip TEXT NOT NULL,
+		source TEXT NOT NULL,
+		resource TEXT NOT NULL,
+		detail TEXT NOT NULL
+	)`); err != nil {
 		t.Fatal(err)
 	}
 	pastYearTime := time.Date(time.Now().UTC().Year()-1, time.January, 2, 3, 4, 5, 0, time.UTC)
@@ -31,15 +133,22 @@ func TestAnnualAuditStoreMigratesLegacyEventsAndSealsPastYears(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	store, err := openAnnualAuditStore(basePath)
+	store, err := openAnnualAuditStore(basePath, auditTestPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	if info, err := os.Stat(basePath); err != nil {
+	if _, err := os.Stat(basePath); !os.IsNotExist(err) {
+		t.Fatalf("legacy plaintext audit database still exists: %v", err)
+	}
+	annualPath := annualAuditPath(basePath, pastYearTime.Year())
+	if plaintext, err := isPlaintextSQLite(annualPath); err != nil || plaintext {
+		t.Fatalf("migrated annual database plaintext=%v err=%v", plaintext, err)
+	}
+	if info, err := os.Stat(annualPath + ".key"); err != nil {
 		t.Fatal(err)
-	} else if info.Mode().Perm() != 0400 {
-		t.Fatalf("legacy audit database permissions = %04o, want 0400", info.Mode().Perm())
+	} else if info.Mode().Perm() != 0600 {
+		t.Fatalf("annual audit key permissions = %04o, want 0600", info.Mode().Perm())
 	}
 
 	pastYear := pastYearTime.Year()
@@ -62,7 +171,7 @@ func TestAnnualAuditStoreMigratesLegacyEventsAndSealsPastYears(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	store, err = openAnnualAuditStore(basePath)
+	store, err = openAnnualAuditStore(basePath, auditTestPassword)
 	if err != nil {
 		t.Fatalf("reopen annual audit store: %v", err)
 	}
@@ -78,8 +187,45 @@ func TestAnnualAuditStoreMigratesLegacyEventsAndSealsPastYears(t *testing.T) {
 	}
 }
 
+func TestAnnualAuditStoreMigratesEncryptedLegacyDatabase(t *testing.T) {
+	basePath := filepath.Join(t.TempDir(), "audit.db")
+	legacyDB, err := openAuditDatabase(basePath, auditTestPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	createdAt := time.Date(time.Now().UTC().Year()-1, time.January, 2, 3, 4, 5, 0, time.UTC).Unix()
+	if _, err := legacyDB.Exec(`
+		INSERT INTO audit_events(created_at, action, outcome, actor, client_ip, source, resource, detail)
+		VALUES (?, 'read', 'success', 'admin', '127.0.0.1', 'web', 'encrypted-legacy', '')`,
+		createdAt,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacyDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := openAnnualAuditStore(basePath, auditTestPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := os.Stat(basePath); !os.IsNotExist(err) {
+		t.Fatalf("legacy encrypted audit database still exists: %v", err)
+	}
+	var count int
+	if err := store.withYear(time.Unix(createdAt, 0).UTC().Year(), func(db *sql.DB) error {
+		return db.QueryRow("SELECT COUNT(*) FROM audit_events WHERE resource = 'encrypted-legacy'").Scan(&count)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("migrated encrypted legacy event count = %d, want 1", count)
+	}
+}
+
 func TestAnnualAuditStoreRecordsInCurrentYearFile(t *testing.T) {
-	store, err := openAnnualAuditStore(filepath.Join(t.TempDir(), "audit.db"))
+	store, err := openAnnualAuditStore(filepath.Join(t.TempDir(), "audit.db"), auditTestPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +251,7 @@ func TestAnnualAuditStoreRecordsInCurrentYearFile(t *testing.T) {
 }
 
 func TestAuditRecordMeasuresQueueAndBatchWrite(t *testing.T) {
-	store, err := openAnnualAuditStore(filepath.Join(t.TempDir(), "audit.db"))
+	store, err := openAnnualAuditStore(filepath.Join(t.TempDir(), "audit.db"), auditTestPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +278,7 @@ func TestAuditRecordMeasuresQueueAndBatchWrite(t *testing.T) {
 }
 
 func TestAuditStoreSynchronouslyPersistsConcurrentRecords(t *testing.T) {
-	store, err := openAnnualAuditStore(filepath.Join(t.TempDir(), "audit.db"))
+	store, err := openAnnualAuditStore(filepath.Join(t.TempDir(), "audit.db"), auditTestPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
