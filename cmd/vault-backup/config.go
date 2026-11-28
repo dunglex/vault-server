@@ -1,14 +1,17 @@
 package main
 
 import (
+	"errors"
+	"flag"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
-
-	pflag "github.com/spf13/pflag"
-	viper "github.com/spf13/viper"
 )
+
+var errHelpRequested = errors.New("help requested")
 
 type Arguments struct {
 	Url           string
@@ -30,106 +33,87 @@ type Arguments struct {
 }
 
 func parseArguments() (Arguments, error) {
-	// Define flags
-	pflag.StringP("url", "h", "", "Vault server host url (required) [env: VAULT_URL]")
-	pflag.StringP("user", "u", "", "Vault username (required) [env: VAULT_USER]")
-	pflag.StringP("pass", "p", "", "Vault password (required) [env: VAULT_PASS]")
-	pflag.StringP("token", "t", "", "Managed Vault API token (alternative to user/pass) [env: VAULT_TOKEN]")
-	pflag.StringP("secret_name", "n", "", "Vault secret name/mount/engine [env: VAULT_SECRET_NAME]")
-	pflag.StringP("secret_path", "s", "", "Vault secret path [env: VAULT_SECRET_PATH]")
-	pflag.StringP("output_mode", "m", "all", "Print mode: all/data/file (optional, default: all) [env: VAULT_OUTPUT_MODE]")
-	pflag.StringP("output_format", "f", "json", "Output format: json, yaml, ini, env (optional, default: json) [env: VAULT_OUTPUT_FORMAT]")
-	pflag.StringP("output_path", "o", ".", "Output file name or folder name (optional, works only with file mode, default: current directory) [env: VAULT_OUTPUT_PATH]")
-	pflag.BoolP("insecure", "k", false, "Skip TLS certificate verification (optional, default: false) [env: VAULT_INSECURE]")
-	pflag.BoolP("restore", "r", false, "Restore mode: restore secrets from backup files to Vault (optional, default: false) [env: VAULT_RESTORE]")
-	pflag.StringP("input_path", "i", "", "Input file or folder path for restore mode (required for restore) [env: VAULT_INPUT_PATH]")
-	pflag.String("ca_cert", "", "CA certificate PEM used to verify the Vault server certificate [env: VAULT_CA_CERT]")
-	pflag.String("client_cert", "", "Client certificate PEM for mutual TLS [env: VAULT_CLIENT_CERT]")
-	pflag.String("client_key", "", "Client private key PEM for mutual TLS [env: VAULT_CLIENT_KEY]")
-	pflag.String("tls_server_name", "", "TLS server name override [env: VAULT_TLS_SERVER_NAME]")
-	pflag.Parse()
+	return parseArgumentsFrom(os.Args[1:])
+}
 
-	// Bind flags to viper
-	viper.BindPFlag("url", pflag.Lookup("url"))
-	viper.BindPFlag("user", pflag.Lookup("user"))
-	viper.BindPFlag("pass", pflag.Lookup("pass"))
-	viper.BindPFlag("token", pflag.Lookup("token"))
-	viper.BindPFlag("secret_name", pflag.Lookup("secret_name"))
-	viper.BindPFlag("secret_path", pflag.Lookup("secret_path"))
-	viper.BindPFlag("output_mode", pflag.Lookup("output_mode"))
-	viper.BindPFlag("output_format", pflag.Lookup("output_format"))
-	viper.BindPFlag("output_path", pflag.Lookup("output_path"))
-	viper.BindPFlag("insecure", pflag.Lookup("insecure"))
-	viper.BindPFlag("restore", pflag.Lookup("restore"))
-	viper.BindPFlag("input_path", pflag.Lookup("input_path"))
-	viper.BindPFlag("ca_cert", pflag.Lookup("ca_cert"))
-	viper.BindPFlag("client_cert", pflag.Lookup("client_cert"))
-	viper.BindPFlag("client_key", pflag.Lookup("client_key"))
-	viper.BindPFlag("tls_server_name", pflag.Lookup("tls_server_name"))
+func parseArgumentsFrom(args []string) (Arguments, error) {
+	arguments := Arguments{}
+	flags := flag.NewFlagSet("vault-backup", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
 
-	// Bind environment variables (upper case, underscores)
-	viper.SetEnvPrefix("VAULT")
-	viper.AutomaticEnv()
-	viper.BindEnv("url")
-	viper.BindEnv("user")
-	viper.BindEnv("pass")
-	viper.BindEnv("token")
-	viper.BindEnv("secret_name")
-	viper.BindEnv("secret_path")
-	viper.BindEnv("output_mode")
-	viper.BindEnv("output_format")
-	viper.BindEnv("output_path")
-	viper.BindEnv("insecure")
-	viper.BindEnv("restore")
-	viper.BindEnv("input_path")
-	viper.BindEnv("ca_cert")
-	viper.BindEnv("client_cert")
-	viper.BindEnv("client_key")
-	viper.BindEnv("tls_server_name")
+	stringFlag(flags, &arguments.Url, "url", "h", envDefault("VAULT_URL", ""), "Vault server host url (required) [env: VAULT_URL]")
+	stringFlag(flags, &arguments.User, "user", "u", envDefault("VAULT_USER", ""), "Vault username (required) [env: VAULT_USER]")
+	stringFlag(flags, &arguments.Pass, "pass", "p", envDefault("VAULT_PASS", ""), "Vault password (required) [env: VAULT_PASS]")
+	stringFlag(flags, &arguments.Token, "token", "t", envDefault("VAULT_TOKEN", ""), "Managed Vault API token (alternative to user/pass) [env: VAULT_TOKEN]")
+	stringFlag(flags, &arguments.SecretName, "secret_name", "n", envDefault("VAULT_SECRET_NAME", ""), "Vault secret name/mount/engine [env: VAULT_SECRET_NAME]")
+	stringFlag(flags, &arguments.SecretPath, "secret_path", "s", envDefault("VAULT_SECRET_PATH", ""), "Vault secret path [env: VAULT_SECRET_PATH]")
+	stringFlag(flags, &arguments.OutputMode, "output_mode", "m", envDefault("VAULT_OUTPUT_MODE", "all"), "Print mode: all/data/file (optional, default: all) [env: VAULT_OUTPUT_MODE]")
+	stringFlag(flags, &arguments.OutputFormat, "output_format", "f", envDefault("VAULT_OUTPUT_FORMAT", "json"), "Output format: json, yaml, ini, env (optional, default: json) [env: VAULT_OUTPUT_FORMAT]")
+	stringFlag(flags, &arguments.OutputPath, "output_path", "o", envDefault("VAULT_OUTPUT_PATH", "."), "Output file name or folder name (optional, works only with file mode, default: current directory) [env: VAULT_OUTPUT_PATH]")
+	boolFlag(flags, &arguments.Insecure, "insecure", "k", envBool("VAULT_INSECURE", false), "Skip TLS certificate verification (optional, default: false) [env: VAULT_INSECURE]")
+	boolFlag(flags, &arguments.RestoreMode, "restore", "r", envBool("VAULT_RESTORE", false), "Restore mode: restore secrets from backup files to Vault (optional, default: false) [env: VAULT_RESTORE]")
+	stringFlag(flags, &arguments.InputPath, "input_path", "i", envDefault("VAULT_INPUT_PATH", ""), "Input file or folder path for restore mode (required for restore) [env: VAULT_INPUT_PATH]")
+	flags.StringVar(&arguments.CACert, "ca_cert", envDefault("VAULT_CA_CERT", ""), "CA certificate PEM used to verify the Vault server certificate [env: VAULT_CA_CERT]")
+	flags.StringVar(&arguments.ClientCert, "client_cert", envDefault("VAULT_CLIENT_CERT", ""), "Client certificate PEM for mutual TLS [env: VAULT_CLIENT_CERT]")
+	flags.StringVar(&arguments.ClientKey, "client_key", envDefault("VAULT_CLIENT_KEY", ""), "Client private key PEM for mutual TLS [env: VAULT_CLIENT_KEY]")
+	flags.StringVar(&arguments.TLSServerName, "tls_server_name", envDefault("VAULT_TLS_SERVER_NAME", ""), "TLS server name override [env: VAULT_TLS_SERVER_NAME]")
 
-	// Get values from viper
-	vaultAddr := strings.TrimSpace(viper.GetString("url"))
-	username := strings.TrimSpace(viper.GetString("user"))
-	password := viper.GetString("pass")
-	token := strings.TrimSpace(viper.GetString("token"))
-	secretName := strings.TrimSpace(viper.GetString("secret_name"))
-	secretPath := strings.TrimSpace(viper.GetString("secret_path"))
-	outputMode := viper.GetString("output_mode")
-	outputFormat := viper.GetString("output_format")
-	outputPath := strings.TrimSpace(viper.GetString("output_path"))
-	insecure := viper.GetBool("insecure")
-	restoreMode := viper.GetBool("restore")
-	inputPath := strings.TrimSpace(viper.GetString("input_path"))
-	caCert := strings.TrimSpace(viper.GetString("ca_cert"))
-	clientCert := strings.TrimSpace(viper.GetString("client_cert"))
-	clientKey := strings.TrimSpace(viper.GetString("client_key"))
-	tlsServerName := strings.TrimSpace(viper.GetString("tls_server_name"))
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return Arguments{}, errHelpRequested
+		}
+		return Arguments{}, fmt.Errorf("parse command-line arguments: %w", err)
+	}
+
+	arguments.Url = strings.TrimSpace(arguments.Url)
+	arguments.User = strings.TrimSpace(arguments.User)
+	arguments.Token = strings.TrimSpace(arguments.Token)
+	arguments.SecretName = strings.TrimSpace(arguments.SecretName)
+	arguments.SecretPath = strings.TrimSpace(arguments.SecretPath)
+	arguments.OutputPath = strings.TrimSpace(arguments.OutputPath)
+	arguments.InputPath = strings.TrimSpace(arguments.InputPath)
+	arguments.CACert = strings.TrimSpace(arguments.CACert)
+	arguments.ClientCert = strings.TrimSpace(arguments.ClientCert)
+	arguments.ClientKey = strings.TrimSpace(arguments.ClientKey)
+	arguments.TLSServerName = strings.TrimSpace(arguments.TLSServerName)
 
 	// Allow secretName to be a full path or a relative path
-	secretName = strings.TrimSuffix(strings.TrimPrefix(secretName, "/v1/"), "/")
-	secretPath = strings.TrimPrefix(secretPath, "/")
-	outputMode = strings.ToLower(strings.TrimSpace(outputMode))
-	outputFormat = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(outputFormat), "."))
+	arguments.SecretName = strings.TrimSuffix(strings.TrimPrefix(arguments.SecretName, "/v1/"), "/")
+	arguments.SecretPath = strings.TrimPrefix(arguments.SecretPath, "/")
+	arguments.OutputMode = strings.ToLower(strings.TrimSpace(arguments.OutputMode))
+	arguments.OutputFormat = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(arguments.OutputFormat), "."))
 
-	arguments := Arguments{
-		Url:           vaultAddr,
-		User:          username,
-		Pass:          password,
-		Token:         token,
-		SecretName:    secretName,
-		SecretPath:    secretPath,
-		OutputMode:    outputMode,
-		OutputFormat:  outputFormat,
-		OutputPath:    outputPath,
-		Insecure:      insecure,
-		RestoreMode:   restoreMode,
-		InputPath:     inputPath,
-		CACert:        caCert,
-		ClientCert:    clientCert,
-		ClientKey:     clientKey,
-		TLSServerName: tlsServerName,
-	}
 	return arguments, validateArguments(arguments)
+}
+
+func stringFlag(flags *flag.FlagSet, target *string, name, shorthand, fallback, usage string) {
+	flags.StringVar(target, name, fallback, usage)
+	flags.StringVar(target, shorthand, fallback, usage)
+}
+
+func boolFlag(flags *flag.FlagSet, target *bool, name, shorthand string, fallback bool, usage string) {
+	flags.BoolVar(target, name, fallback, usage)
+	flags.BoolVar(target, shorthand, fallback, usage)
+}
+
+func envDefault(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func envBool(name string, fallback bool) bool {
+	value := strings.TrimSpace(os.Getenv(name))
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		log.Printf("WARNING: invalid boolean value for %s=%q; using %t", name, value, fallback)
+		return fallback
+	}
+	return parsed
 }
 
 func validateArguments(arguments Arguments) error {

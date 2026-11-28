@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 )
@@ -8,6 +9,9 @@ import (
 func main() {
 	// Get arguments from command line or environment variables
 	arguments, err := parseArguments()
+	if errors.Is(err, errHelpRequested) {
+		return
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "vault-backup failed: %v\n", err)
 		os.Exit(2)
