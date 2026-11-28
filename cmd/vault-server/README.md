@@ -101,6 +101,9 @@ each account. Users can change their password, enroll TOTP, and disable it from
 Each account can also select an IANA display timezone from `/account.html`;
 audit, token, certificate, and blocked-login timestamps then render in that
 timezone while API values and stored timestamps remain UTC.
+The selector lists canonical IANA timezone IDs sorted by their current UTC
+offset. Search accepts timezone names, country names, and IANA link aliases;
+aliases resolve to the canonical ID and are never offered as separate choices.
 Recovery codes are shown once when TOTP is enabled. Users can generate and
 display a replacement set from their account page by confirming their password
 and second factor; this invalidates all previous recovery codes. Once enabled,

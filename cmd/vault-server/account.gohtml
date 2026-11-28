@@ -8,6 +8,65 @@
   <link rel="stylesheet" href="/miligram.css">
   <link rel="stylesheet" href="/admin.css">
   <link rel="stylesheet" href="/notyf.css">
+  <style>
+    .timezone-picker {
+      max-width: 35rem;
+      position: relative;
+    }
+    #accountTimezone {
+      width: 100%;
+    }
+    #timezoneOptions {
+      background: #fff;
+      border: 1px solid #d1d5db;
+      border-radius: 0.4rem;
+      box-sizing: border-box;
+      box-shadow: 0 0.5rem 1rem rgb(0 0 0 / 18%);
+      left: 0;
+      list-style: none;
+      margin: 0.25rem 0 0;
+      max-height: 16rem;
+      max-width: calc(100vw - 6rem);
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 0.25rem;
+      position: absolute;
+      right: auto;
+      width: 46rem;
+      z-index: 10;
+    }
+    .timezone-option {
+      align-items: flex-start;
+      background: transparent;
+      border: 0;
+      border-radius: 0.3rem;
+      box-sizing: border-box;
+      color: #202124;
+      display: flex;
+      flex-direction: column;
+      font-size: 1.3rem;
+      font-weight: 400;
+      height: auto;
+      letter-spacing: normal;
+      line-height: 1.4;
+      margin: 0;
+      overflow-wrap: anywhere;
+      padding: 0.6rem 1rem;
+      text-align: left;
+      text-transform: none;
+      width: 100%;
+      white-space: normal;
+    }
+    .timezone-option:hover,
+    .timezone-option[aria-selected="true"] {
+      background: #e8f0fe;
+      color: #174ea6;
+    }
+    .timezone-option-country {
+      color: #5f6368;
+      font-size: 0.85em;
+    }
+  </style>
 </head>
 <body>
 <main class="app-shell">
@@ -116,7 +175,12 @@
     <h2 class="section-label">Display timezone</h2>
     <form id="timezoneForm">
       <label for="accountTimezone">Timezone</label>
-      <select id="accountTimezone" name="timezone" required></select>
+      <div class="timezone-picker">
+        <input id="accountTimezone" name="timezone" type="search" role="combobox"
+          aria-autocomplete="list" aria-expanded="false" aria-controls="timezoneOptions"
+          placeholder="Search timezone or country" autocomplete="off" spellcheck="false" required>
+        <div id="timezoneOptions" role="listbox" aria-label="Timezone suggestions" hidden></div>
+      </div>
       <p class="muted">Dates and times in the web interface are displayed using this account setting.</p>
       <div class="row-actions">
         <button id="saveTimezone" type="submit">Save timezone</button>
@@ -173,6 +237,14 @@ let mfaSetupRequired = new URLSearchParams(location.search).get('mfa') === 'requ
 let passwordChangeRequired = new URLSearchParams(location.search).get('password') === 'required';
 let pendingTOTPProvisioningURI = '';
 const accountTimezone = document.getElementById('accountTimezone');
+const timezoneOptions = document.getElementById('timezoneOptions');
+const timezoneCountryNames = typeof Intl.DisplayNames === 'function'
+  ? new Intl.DisplayNames([navigator.language], {type:'region'})
+  : null;
+let timezoneChoices = [];
+let visibleTimezoneChoices = [];
+let selectedTimezoneId = '';
+let activeTimezoneIndex = -1;
 async function api(url, options = {}) {
   options.credentials = 'same-origin';
   const response = await fetch(url, options);
@@ -184,21 +256,140 @@ async function api(url, options = {}) {
   return body;
 }
 async function loadTimezone() {
-  const result = await api('/v1/account/timezone');
-  const values = ['UTC'];
-  if (typeof Intl.supportedValuesOf === 'function') {
-    values.push(...Intl.supportedValuesOf('timeZone'));
-  }
-  values.push(Intl.DateTimeFormat().resolvedOptions().timeZone, result.timezone);
-  accountTimezone.replaceChildren();
-  for (const timezone of [...new Set(values.filter(Boolean))].sort()) {
-    const option = document.createElement('option');
-    option.value = timezone;
-    option.textContent = timezone.replaceAll('_', ' ');
-    accountTimezone.append(option);
-  }
-  accountTimezone.value = result.timezone;
+  const [result, zones] = await Promise.all([
+    api('/v1/account/timezone'),
+    api('/v1/account/timezones')
+  ]);
+  timezoneChoices = zones.map(zone => {
+    const zoneCountries = zone.countries || [];
+    const zoneAliases = zone.aliases || [];
+    const countries = zoneCountries.map(code =>
+      timezoneCountryNames ? timezoneCountryNames.of(code) : code
+    );
+    const totalMinutes = Math.round(Math.abs(zone.offsetSeconds) / 60);
+    const sign = zone.offsetSeconds < 0 ? '-' : '+';
+    const offset = `GMT ${sign}${String(Math.floor(totalMinutes / 60)).padStart(2, '0')}:${String(totalMinutes % 60).padStart(2, '0')}`;
+    const label = `(${offset}) ${zone.id}`;
+    const searchTerms = [
+      zone.id,
+      zone.id.replaceAll('_', ' '),
+      ...zoneAliases,
+      ...zoneAliases.map(alias => alias.replaceAll('_', ' ')),
+      ...countries,
+      ...zoneCountries
+    ];
+    return {
+      id: zone.id,
+      label,
+      countryLabel: countries.join(', '),
+      searchText: normalizeTimezoneSearch(searchTerms.join(' ')),
+      offsetSeconds: zone.offsetSeconds
+    };
+  }).sort((a, b) => a.offsetSeconds - b.offsetSeconds || a.id.localeCompare(b.id));
+  selectedTimezoneId = result.timezone;
+  const selected = timezoneChoices.find(zone => zone.id === selectedTimezoneId);
+  accountTimezone.value = selected ? selected.label : '';
 }
+function normalizeTimezoneSearch(value) {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replaceAll('_', ' ').toLocaleLowerCase();
+}
+function setTimezoneOptionsOpen(open) {
+  timezoneOptions.hidden = !open;
+  accountTimezone.setAttribute('aria-expanded', String(open));
+  if (!open) {
+    activeTimezoneIndex = -1;
+    accountTimezone.removeAttribute('aria-activedescendant');
+  }
+}
+function renderTimezoneOptions(query = '') {
+  const normalizedQuery = normalizeTimezoneSearch(query);
+  visibleTimezoneChoices = timezoneChoices
+    .filter(zone => !normalizedQuery || zone.searchText.includes(normalizedQuery));
+  timezoneOptions.replaceChildren();
+  activeTimezoneIndex = visibleTimezoneChoices.findIndex(zone => zone.id === selectedTimezoneId);
+  for (const [index, zone] of visibleTimezoneChoices.entries()) {
+    const option = document.createElement('button');
+    option.type = 'button';
+    option.id = `timezone-option-${index}`;
+    option.className = 'timezone-option';
+    option.setAttribute('role', 'option');
+    option.setAttribute('aria-selected', String(index === activeTimezoneIndex));
+    const name = document.createElement('span');
+    name.textContent = zone.label;
+    option.append(name);
+    if (zone.countryLabel) {
+      const country = document.createElement('span');
+      country.className = 'timezone-option-country';
+      country.textContent = zone.countryLabel;
+      option.append(country);
+    }
+    option.addEventListener('click', () => selectTimezone(zone));
+    timezoneOptions.append(option);
+  }
+  if (activeTimezoneIndex >= 0) {
+    accountTimezone.setAttribute('aria-activedescendant', `timezone-option-${activeTimezoneIndex}`);
+  } else {
+    accountTimezone.removeAttribute('aria-activedescendant');
+  }
+  if (!visibleTimezoneChoices.length) {
+    const empty = document.createElement('div');
+    empty.className = 'timezone-option-country';
+    empty.textContent = 'No matching timezones.';
+    timezoneOptions.append(empty);
+  }
+  setTimezoneOptionsOpen(true);
+}
+function selectTimezone(zone) {
+  selectedTimezoneId = zone.id;
+  accountTimezone.value = zone.label;
+  errorBox.textContent = '';
+  setTimezoneOptionsOpen(false);
+}
+function activateTimezoneOption(index) {
+  if (!visibleTimezoneChoices.length) return;
+  activeTimezoneIndex = ((index % visibleTimezoneChoices.length) + visibleTimezoneChoices.length)
+    % visibleTimezoneChoices.length;
+  for (const [optionIndex, option] of [...timezoneOptions.querySelectorAll('[role="option"]')].entries()) {
+    option.setAttribute('aria-selected', String(optionIndex === activeTimezoneIndex));
+  }
+  const activeOption = document.getElementById(`timezone-option-${activeTimezoneIndex}`);
+  accountTimezone.setAttribute('aria-activedescendant', activeOption.id);
+  activeOption.scrollIntoView({block:'nearest'});
+}
+accountTimezone.addEventListener('focus', () => {
+  accountTimezone.select();
+  renderTimezoneOptions();
+});
+accountTimezone.addEventListener('input', () => {
+  selectedTimezoneId = '';
+  renderTimezoneOptions(accountTimezone.value);
+});
+accountTimezone.addEventListener('blur', () => window.setTimeout(() => setTimezoneOptionsOpen(false), 100));
+accountTimezone.addEventListener('keydown', event => {
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    if (timezoneOptions.hidden) {
+      const selected = timezoneChoices.find(zone => zone.id === selectedTimezoneId);
+      renderTimezoneOptions(selected && accountTimezone.value === selected.label ? '' : accountTimezone.value);
+    }
+    const direction = event.key === 'ArrowDown' ? 1 : -1;
+    const nextIndex = activeTimezoneIndex < 0
+      ? (direction > 0 ? 0 : visibleTimezoneChoices.length - 1)
+      : activeTimezoneIndex + direction;
+    activateTimezoneOption(nextIndex);
+  } else if (event.key === 'Enter') {
+    event.preventDefault();
+    if (activeTimezoneIndex >= 0) {
+      selectTimezone(visibleTimezoneChoices[activeTimezoneIndex]);
+    } else if (visibleTimezoneChoices.length === 1) {
+      selectTimezone(visibleTimezoneChoices[0]);
+    }
+  } else if (event.key === 'Escape') {
+    setTimezoneOptionsOpen(false);
+    const selected = timezoneChoices.find(zone => zone.id === selectedTimezoneId);
+    accountTimezone.value = selected ? selected.label : '';
+  }
+});
 function showRecoveryCodes(codes, regenerated = false) {
   const list = document.getElementById('recoveryCodes');
   list.replaceChildren();
@@ -450,6 +641,11 @@ document.getElementById('logout').addEventListener('click', async () => {
 });
 document.getElementById('timezoneForm').addEventListener('submit', async event => {
   event.preventDefault();
+  if (!selectedTimezoneId) {
+    errorBox.textContent = 'Choose a timezone from the suggestions.';
+    accountTimezone.focus();
+    return;
+  }
   const button = document.getElementById('saveTimezone');
   const status = document.getElementById('timezoneStatus');
   button.disabled = true;
@@ -458,7 +654,7 @@ document.getElementById('timezoneForm').addEventListener('submit', async event =
     await api('/v1/account/timezone', {
       method:'PUT',
       headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({timezone:accountTimezone.value})
+      body:JSON.stringify({timezone:selectedTimezoneId})
     });
     status.textContent = 'Timezone saved.';
   } catch (error) {

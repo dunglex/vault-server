@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	timezonecatalog "vault-backup/internal/timezone"
 )
 
 type accountTimezoneRequest struct {
@@ -24,6 +26,18 @@ func (s *server) getAccountTimezone(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"timezone": sessionTimezone(sessionInfo{timezone: account.timezone})})
 }
 
+func (s *server) listAccountTimezones(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.accountTimezoneRequest(w, r); !ok {
+		return
+	}
+	zones, err := timezonecatalog.Catalog(time.Now())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load timezone options"})
+		return
+	}
+	writeJSON(w, http.StatusOK, zones)
+}
+
 func (s *server) updateAccountTimezone(w http.ResponseWriter, r *http.Request) {
 	session, ok := s.accountTimezoneRequest(w, r)
 	if !ok {
@@ -39,11 +53,12 @@ func (s *server) updateAccountTimezone(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid timezone"})
 		return
 	}
-	if timezone == "Local" {
+	canonical, ok := timezonecatalog.Canonical(timezone)
+	if !ok {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid timezone"})
 		return
 	}
-	timezone = canonicalTimezone(timezone)
+	timezone = canonical
 	if _, err := time.LoadLocation(timezone); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid timezone"})
 		return
@@ -76,10 +91,7 @@ func (s *server) updateAccountTimezone(w http.ResponseWriter, r *http.Request) {
 }
 
 func canonicalTimezone(timezone string) string {
-	aliases := map[string]string{
-		"Asia/Saigon": "Asia/Ho_Chi_Minh",
-	}
-	if canonical, ok := aliases[timezone]; ok {
+	if canonical, ok := timezonecatalog.Canonical(timezone); ok {
 		return canonical
 	}
 	return timezone

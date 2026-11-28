@@ -18,7 +18,7 @@ func TestAccountTimezoneCanBeReadAndUpdated(t *testing.T) {
 		return response
 	}
 	response := read()
-	if response.Code != http.StatusOK || response.Body.String() != "{\"timezone\":\"UTC\"}\n" {
+	if response.Code != http.StatusOK || response.Body.String() != "{\"timezone\":\"Etc/UTC\"}\n" {
 		t.Fatalf("default timezone response = %d %s", response.Code, response.Body.String())
 	}
 
@@ -68,7 +68,7 @@ func TestAccountTimezoneRejectsInvalidValue(t *testing.T) {
 	if err := s.db.QueryRow("SELECT timezone FROM accounts WHERE username = 'admin'").Scan(&timezone); err != nil {
 		t.Fatal(err)
 	}
-	if timezone != "UTC" {
+	if timezone != "Etc/UTC" {
 		t.Fatalf("invalid update stored timezone %q", timezone)
 	}
 }
@@ -87,6 +87,40 @@ func TestAccountTimezoneCanonicalizesLegacyAlias(t *testing.T) {
 	))
 	if response.Code != http.StatusOK || response.Body.String() != "{\"timezone\":\"Asia/Ho_Chi_Minh\"}\n" {
 		t.Fatalf("alias update = %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestAccountTimezoneCatalogHasCanonicalChoicesAndSearchAliases(t *testing.T) {
+	s := newTOTPTestServer(t)
+	response := httptest.NewRecorder()
+	s.listAccountTimezones(response, totpRequest(http.MethodGet, "/v1/account/timezones", ""))
+	if response.Code != http.StatusOK {
+		t.Fatalf("timezone catalog status = %d, body %s", response.Code, response.Body.String())
+	}
+
+	var zones []struct {
+		ID        string   `json:"id"`
+		Countries []string `json:"countries"`
+		Aliases   []string `json:"aliases"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &zones); err != nil {
+		t.Fatal(err)
+	}
+	var foundCanonical, foundAlias bool
+	for _, zone := range zones {
+		if zone.ID == "Asia/Saigon" {
+			t.Fatal("timezone catalog exposes an alias as a selectable ID")
+		}
+		if zone.ID == "Asia/Ho_Chi_Minh" {
+			foundCanonical = true
+			foundAlias = strings.Contains(strings.Join(zone.Aliases, "|"), "Asia/Saigon")
+			if !strings.Contains(strings.Join(zone.Countries, "|"), "VN") {
+				t.Errorf("Ho Chi Minh country metadata = %v, want VN", zone.Countries)
+			}
+		}
+	}
+	if !foundCanonical || !foundAlias {
+		t.Fatalf("catalog has canonical Ho Chi Minh=%t and Saigon search alias=%t", foundCanonical, foundAlias)
 	}
 }
 
@@ -178,7 +212,7 @@ func TestAccountTimezoneIsStoredPerOperator(t *testing.T) {
 	if err := s.operatorDB.QueryRow("SELECT timezone FROM accounts WHERE username = 'operator-one'").Scan(&operatorTimezone); err != nil {
 		t.Fatal(err)
 	}
-	if adminTimezone != "UTC" || operatorTimezone != "Europe/Paris" {
+	if adminTimezone != "Etc/UTC" || operatorTimezone != "Europe/Paris" {
 		t.Fatalf("stored timezones: admin=%q operator=%q", adminTimezone, operatorTimezone)
 	}
 }

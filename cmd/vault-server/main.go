@@ -38,6 +38,7 @@ import (
 	"vault-backup/internal/backup"
 	"vault-backup/internal/cron"
 	"vault-backup/internal/operator"
+	timezonecatalog "vault-backup/internal/timezone"
 )
 
 const (
@@ -577,6 +578,7 @@ func main() {
 	mux.HandleFunc("DELETE /v1/account/totp", s.disableAccountTOTP)
 	mux.HandleFunc("POST /v1/account/password", s.changeAccountPassword)
 	mux.HandleFunc("GET /v1/account/timezone", s.getAccountTimezone)
+	mux.HandleFunc("GET /v1/account/timezones", s.listAccountTimezones)
 	mux.HandleFunc("PUT /v1/account/timezone", s.updateAccountTimezone)
 	mux.HandleFunc("GET /v1/audit/years", s.listAuditYears)
 	mux.HandleFunc("GET /v1/audit", s.listAuditEvents)
@@ -3041,7 +3043,7 @@ func sessionTimezone(session sessionInfo) string {
 	if _, err := time.LoadLocation(timezone); err == nil {
 		return timezone
 	}
-	return "UTC"
+	return timezonecatalog.UTC
 }
 
 func (s *server) setupLocked() bool {

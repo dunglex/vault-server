@@ -31,7 +31,7 @@ func Initialize(db *sql.DB) error {
 			totp_secret TEXT,
 			totp_enabled INTEGER NOT NULL DEFAULT 0 CHECK (totp_enabled IN (0, 1)),
 			totp_recovery_codes TEXT NOT NULL DEFAULT '[]',
-			timezone TEXT NOT NULL DEFAULT 'UTC',
+			timezone TEXT NOT NULL DEFAULT 'Etc/UTC',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE TABLE IF NOT EXISTS web_sessions (
@@ -82,7 +82,7 @@ func Initialize(db *sql.DB) error {
 		}
 	}
 	if !hasTimezone {
-		if _, err := db.Exec("ALTER TABLE accounts ADD COLUMN timezone TEXT NOT NULL DEFAULT 'UTC'"); err != nil {
+		if _, err := db.Exec("ALTER TABLE accounts ADD COLUMN timezone TEXT NOT NULL DEFAULT 'Etc/UTC'"); err != nil {
 			return fmt.Errorf("add operator timezone: %w", err)
 		}
 	}
