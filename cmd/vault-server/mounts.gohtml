@@ -59,6 +59,8 @@
     </div>
   </form>
 </dialog>
+<script src="/sweetalert2.js"></script>
+<script src="/confirmations.js"></script>
 <script>
 const errorBox = document.getElementById('error');
 const createEngineDialog = document.getElementById('createEngineDialog');
@@ -89,7 +91,11 @@ async function refreshMounts() {
     button.className = 'button button-outline';
     button.textContent = mount.deleted ? 'Restore' : 'Delete';
     button.addEventListener('click', async () => {
-      if (!mount.deleted && !confirm(`Delete engine ${mount.name}? Its secrets will be retained, and all token and Operator grants will be removed.`)) return;
+      const confirmed = mount.deleted || await window.vaultConfirm(
+        `Delete engine ${mount.name}? Its secrets will be retained, and all token and Operator grants will be removed.`,
+        {title:'Delete engine', confirmButtonText:'Delete engine'}
+      );
+      if (!confirmed) return;
       try {
         await api(mount.deleted ? '/v1/mounts/restore' : '/v1/mounts', {
           method:mount.deleted ? 'PUT' : 'DELETE',

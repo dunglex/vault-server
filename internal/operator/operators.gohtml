@@ -97,6 +97,8 @@
     <label><input id="acknowledgeResetOperatorPassword" type="checkbox"> I have copied or recorded this password.</label>
   </dialog>
 </main>
+<script src="/sweetalert2.js"></script>
+<script src="/confirmations.js"></script>
 <script src="/api-loading.js"></script>
 <script>
 const errorBox = document.getElementById('error');
@@ -208,7 +210,11 @@ async function loadOperators() {
 async function setOperatorLock(operator) {
   const locked = !operator.locked;
   const action = locked ? 'lock' : 'unlock';
-  if (!window.confirm(`${action[0].toUpperCase()}${action.slice(1)} operator "${operator.username}"?${locked ? ' Their active sessions will be revoked.' : ''}`)) return;
+  const confirmed = await window.vaultConfirm(
+    `${action[0].toUpperCase()}${action.slice(1)} operator "${operator.username}"?${locked ? ' Their active sessions will be revoked.' : ''}`,
+    {title:`${action[0].toUpperCase()}${action.slice(1)} operator`, confirmButtonText:action[0].toUpperCase() + action.slice(1)}
+  );
+  if (!confirmed) return;
   errorBox.textContent = '';
   try {
     await api('/v1/operators/lock', {
@@ -222,7 +228,11 @@ async function setOperatorLock(operator) {
   }
 }
 async function removeOperatorMFA(username) {
-  if (!window.confirm(`Remove 2FA for "${username}"? This revokes active sessions. If MFA enforcement is enabled, they must enroll again to use the account.`)) return;
+  const confirmed = await window.vaultConfirm(
+    `Remove 2FA for "${username}"? This revokes active sessions. If MFA enforcement is enabled, they must enroll again to use the account.`,
+    {title:'Remove 2FA', confirmButtonText:'Remove 2FA'}
+  );
+  if (!confirmed) return;
   errorBox.textContent = '';
   try {
     await api('/v1/operators/totp', {
@@ -236,7 +246,11 @@ async function removeOperatorMFA(username) {
   }
 }
 async function resetOperatorPassword(operator, button) {
-  if (!window.confirm(`Reset the password for "${operator.username}"? This revokes their active sessions.`)) return;
+  const confirmed = await window.vaultConfirm(
+    `Reset the password for "${operator.username}"? This revokes their active sessions.`,
+    {title:'Reset operator password', confirmButtonText:'Reset password'}
+  );
+  if (!confirmed) return;
   errorBox.textContent = '';
   button.disabled = true;
   try {

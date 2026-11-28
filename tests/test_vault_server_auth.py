@@ -116,7 +116,7 @@ def main() -> None:
         )
         require(b'id="copyCommand"' not in token_page, "remove sample command copy button")
         require(
-            b"window.confirm" in token_page and b"addEventListener('beforeunload'" in token_page,
+            b"window.vaultConfirm" in token_page and b"addEventListener('beforeunload'" in token_page,
             "confirm dialog close and prevent accidental unload",
         )
         require(b">Cancel</button>" not in token_page, "remove cancel action")

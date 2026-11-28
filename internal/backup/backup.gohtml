@@ -115,6 +115,8 @@
   <p>Restoring replaces server data and pauses the service for the operation. Only restore a backup you created or trust.</p>
   <button id="confirmRestoreBackup" type="button">Restore this backup</button>
 </dialog>
+<script src="/sweetalert2.js"></script>
+<script src="/confirmations.js"></script>
 <script src="/api-loading.js"></script>
 <script>
 const errorBox = document.getElementById('error');
@@ -262,7 +264,11 @@ document.getElementById('createServerBackup').addEventListener('click', async ()
 });
 document.getElementById('confirmRestoreBackup').addEventListener('click', async () => {
   if (!restoreName) return;
-  if (!window.confirm(`Restore "${restoreName}"? This replaces current server data.`)) return;
+  const confirmed = await window.vaultConfirm(
+    `Restore "${restoreName}"? This replaces current server data.`,
+    {title:'Restore server backup', confirmButtonText:'Restore backup'}
+  );
+  if (!confirmed) return;
   try {
     await api('/v1/backup/restore', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name:restoreName})});
     document.getElementById('restoreBackupDialog').close();

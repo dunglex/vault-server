@@ -107,6 +107,8 @@
   </form>
 </dialog>
 <script src="/notyf.js"></script>
+<script src="/sweetalert2.js"></script>
+<script src="/confirmations.js"></script>
 <script src="/notifications.js"></script>
 <script src="/api-loading.js"></script>
 <script src="/date-time.js"></script>
@@ -280,6 +282,16 @@ function renderTokens() {
         certificateButton.textContent = token.has_certificate ? 'Replace certificate' : 'Issue certificate';
         certificateButton.type = 'button';
         certificateButton.onclick = async () => {
+          const confirmed = await window.vaultConfirm(
+            token.has_certificate
+              ? `Replace the client certificate for "${token.name}"? The current certificate will no longer be valid.`
+              : `Issue a client certificate for "${token.name}"?`,
+            {
+              title:token.has_certificate ? 'Replace client certificate' : 'Issue client certificate',
+              confirmButtonText:token.has_certificate ? 'Replace certificate' : 'Issue certificate'
+            }
+          );
+          if (!confirmed) return;
           certificateButton.disabled = true;
           try {
             const result = await api('/v1/tokens/' + token.id + '/certificate', {method:'POST'});
@@ -304,6 +316,11 @@ function renderTokens() {
       button.textContent = 'Revoke';
       button.type = 'button';
       button.onclick = async () => {
+        const confirmed = await window.vaultConfirm(`Revoke token "${token.name}"? It will no longer be valid for API requests.`, {
+          title:'Revoke API token',
+          confirmButtonText:'Revoke token'
+        });
+        if (!confirmed) return;
         try {
           await api('/v1/tokens/' + token.id, {method:'DELETE'});
           await refreshTokens();
@@ -334,14 +351,18 @@ document.getElementById('openCreateToken').addEventListener('click', () => {
   document.getElementById('tokenName').focus();
 });
 
-function closeWithConfirmation() {
+async function closeWithConfirmation() {
   if (newCredentials) {
     const message = newCredentials.hasToken && newCredentials.hasCertificate
       ? 'Have you copied the token and downloaded both credential files? The token cannot be shown again after closing.'
       : newCredentials.hasToken
         ? 'Have you copied the token? It cannot be shown again after closing.'
         : 'Have you downloaded and protected both credential files? Closing clears the private key from this page.';
-    if (!window.confirm(message)) return;
+    const confirmed = await window.vaultConfirm(message, {
+      title:'Close credential dialog',
+      confirmButtonText:'Close dialog'
+    });
+    if (!confirmed) return;
   }
   createDialog.close();
 }

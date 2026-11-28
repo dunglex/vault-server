@@ -973,6 +973,10 @@ table {
   width: calc(100% - 3.2rem);
 }
 
+#totpSetupDialog {
+  max-width: 68rem;
+}
+
 .admin-dialog::backdrop {
   background: rgba(29, 38, 55, 0.48);
 }
@@ -1017,7 +1021,8 @@ table {
 .totp-qr-code {
   background: #fff;
   border-radius: 0.4rem;
-  display: inline-block;
+  display: flex;
+  justify-content: center;
   margin: 1.2rem 0;
   max-width: 100%;
   overflow: auto;

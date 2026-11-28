@@ -94,6 +94,8 @@
   </section>
 </main>
 <script src="/notyf.js"></script>
+<script src="/sweetalert2.js"></script>
+<script src="/confirmations.js"></script>
 <script src="/notifications.js"></script>
 <script src="/api-loading.js"></script>
 <script src="/date-time.js"></script>
@@ -169,7 +171,11 @@ async function refreshBlockedIPs() {
     unblock.className = 'button button-outline';
     unblock.textContent = 'Unblock';
     unblock.addEventListener('click', async () => {
-      if (!window.confirm(`Unblock ${blocked.ip}?`)) return;
+      const confirmed = await window.vaultConfirm(`Unblock ${blocked.ip}?`, {
+        title:'Unblock login IP',
+        confirmButtonText:'Unblock'
+      });
+      if (!confirmed) return;
       unblock.disabled = true;
       const dialogError = document.getElementById('blockedIPsError');
       dialogError.textContent = '';
