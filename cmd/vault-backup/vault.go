@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	vault "github.com/hashicorp/vault/api"
-	yaml "gopkg.in/yaml.v3"
+	"vault-backup/internal/yaml"
 )
 
 func sortMapKeys(data map[string]any) []string {
