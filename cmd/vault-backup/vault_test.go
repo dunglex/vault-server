@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -10,27 +11,22 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	vault "github.com/hashicorp/vault/api"
 )
 
-func newTestVaultClient(t *testing.T, handler http.Handler) *vault.Client {
+func newTestVaultClient(t *testing.T, handler http.Handler) *vaultClient {
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 
-	client, err := vault.NewClient(vault.DefaultConfig())
+	address, err := url.Parse(server.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := client.SetAddress(server.URL); err != nil {
-		t.Fatal(err)
-	}
-	return client
+	return &vaultClient{address: address, httpClient: server.Client()}
 }
 
 func TestFormatVaultErrorForLockedSetup(t *testing.T) {
-	err := &vault.ResponseError{
+	err := &vaultResponseError{
 		StatusCode: http.StatusLocked,
 		Errors:     []string{"setup window expired"},
 	}
@@ -42,7 +38,7 @@ func TestFormatVaultErrorForLockedSetup(t *testing.T) {
 }
 
 func TestFormatVaultErrorPreservesOtherErrors(t *testing.T) {
-	err := &vault.ResponseError{
+	err := &vaultResponseError{
 		StatusCode: http.StatusForbidden,
 		Errors:     []string{"permission denied"},
 	}
@@ -98,7 +94,7 @@ func TestFormatVaultErrorPreservesUnrelatedTLSFailures(t *testing.T) {
 }
 
 func TestFormatVaultAPIErrorExplainsUnauthorizedCredentials(t *testing.T) {
-	err := &vault.ResponseError{StatusCode: http.StatusUnauthorized}
+	err := &vaultResponseError{StatusCode: http.StatusUnauthorized}
 
 	got := formatVaultAPIError(err)
 	for _, expected := range []string{
@@ -119,7 +115,7 @@ func TestFormatVaultAPIErrorExplainsUnauthorizedCredentials(t *testing.T) {
 }
 
 func TestFormatVaultAPIErrorExplainsForbiddenAuthorization(t *testing.T) {
-	err := &vault.ResponseError{StatusCode: http.StatusForbidden}
+	err := &vaultResponseError{StatusCode: http.StatusForbidden}
 
 	got := formatVaultAPIError(err)
 	for _, expected := range []string{"403 Forbidden", "authenticated token", "permission"} {
@@ -129,6 +125,122 @@ func TestFormatVaultAPIErrorExplainsForbiddenAuthorization(t *testing.T) {
 	}
 	if strings.Contains(got, "client certificate") || strings.Contains(got, "mTLS") {
 		t.Errorf("403 explanation incorrectly suggests an authentication problem: %q", got)
+	}
+}
+
+func TestVaultClientUsesVaultJSONAPIHeadersAndPathPrefix(t *testing.T) {
+	t.Setenv("VAULT_NAMESPACE", "team-a")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/kv/metadata/app" {
+			t.Errorf("request path = %q", r.URL.Path)
+		}
+		if r.Method != http.MethodGet || r.URL.Query().Get("list") != "true" {
+			t.Errorf("list request = %s %s", r.Method, r.URL.String())
+		}
+		if got := r.Header.Get("X-Vault-Token"); got != "managed-token" {
+			t.Errorf("X-Vault-Token = %q", got)
+		}
+		if got := r.Header.Get(vaultBackupProtocolHeader); got != "client-cert-v1" {
+			t.Errorf("%s = %q", vaultBackupProtocolHeader, got)
+		}
+		if got := r.Header.Get("X-Vault-Request"); got != "true" {
+			t.Errorf("X-Vault-Request = %q", got)
+		}
+		if got := r.Header.Get("X-Vault-Namespace"); got != "team-a" {
+			t.Errorf("X-Vault-Namespace = %q", got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"keys":["one"]}}`))
+	}))
+	defer server.Close()
+
+	client, err := newVaultClient(Arguments{Url: server.URL + "/api"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.token = "managed-token"
+	response, err := client.list("kv/metadata/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response == nil || response.Data["keys"] == nil {
+		t.Fatalf("list response = %#v", response)
+	}
+}
+
+func TestVaultClientTreatsMissingListPathAsEmptyLikeVaultAPI(t *testing.T) {
+	client := newTestVaultClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"errors":["path not found"]}`))
+	}))
+	response, err := client.list("kv/metadata/missing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response != nil {
+		t.Fatalf("list response = %#v, want nil for missing path", response)
+	}
+}
+
+func TestVaultClientPreservesLargeJSONNumbers(t *testing.T) {
+	client := newTestVaultClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"data":{"large":9007199254740993}}}`))
+	}))
+	response, err := client.read("kv/data/app/secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := response.Data["data"].(map[string]any)
+	if got := data["large"].(json.Number).String(); got != "9007199254740993" {
+		t.Fatalf("large number = %q", got)
+	}
+}
+
+func TestVaultClientLoginAndAuthenticatedJSONWrite(t *testing.T) {
+	var authenticated bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if got := r.Header.Get(vaultBackupProtocolHeader); got != "client-cert-v1" {
+			t.Errorf("%s = %q", vaultBackupProtocolHeader, got)
+		}
+		switch {
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/auth/ldap/login/user":
+			var body map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode login request: %v", err)
+			}
+			if body["password"] != "test-password" {
+				t.Errorf("login request password = %q", body["password"])
+			}
+			_, _ = w.Write([]byte(`{"auth":{"client_token":"issued-token"}}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/kv/data/app/secret":
+			authenticated = r.Header.Get("X-Vault-Token") == "issued-token"
+			var body map[string]map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode write request: %v", err)
+			}
+			if body["data"]["value"] != "saved" {
+				t.Errorf("write request body = %#v", body)
+			}
+			_, _ = w.Write([]byte(`{"data":{"version":1}}`))
+		default:
+			http.Error(w, "unexpected request", http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	arguments := Arguments{Url: server.URL + "/api", User: "user", Pass: "test-password"}
+	client, err := connectToVault(arguments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.write("kv/data/app/secret", map[string]any{
+		"data": map[string]any{"value": "saved"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !authenticated {
+		t.Fatal("secret write did not use the issued API token")
 	}
 }
 

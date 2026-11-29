@@ -1,6 +1,8 @@
 # vault-backup
 
 `vault-backup` exports Vault KV secrets to local files and restores files into Vault.
+It communicates through Vault's standard HTTP/JSON API and does not require the
+HashiCorp Vault Go SDK.
 
 ## Build
 
@@ -33,6 +35,7 @@ Invalid or incomplete configuration is rejected with exit status 2 before connec
 | `--client_cert` | `VAULT_CLIENT_CERT` | Client certificate PEM for mutual TLS |
 | `--client_key` | `VAULT_CLIENT_KEY` | Client private key PEM for mutual TLS |
 | `--tls_server_name` | `VAULT_TLS_SERVER_NAME` | Optional TLS server-name override |
+| — | `VAULT_NAMESPACE` | Vault Enterprise namespace header |
 
 Use HTTPS for direct TLS connections. HTTP is insecure and prints a warning when selected; use it only for private, trusted ingress networks. Do not use `--insecure` with untrusted networks.
 

@@ -5,14 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
-	vault "github.com/hashicorp/vault/api"
 	"vault-backup/internal/yaml"
 )
 
@@ -212,65 +209,42 @@ func toYAML(data map[string]any) string {
 	return sb.String()
 }
 
-func connectToVault(arguments Arguments) *vault.Client {
-	// Connect to Vault
-	config := vault.DefaultConfig()
-	config.Address = arguments.Url
-
-	tlsConfig := &vault.TLSConfig{
-		CACert:        arguments.CACert,
-		ClientCert:    arguments.ClientCert,
-		ClientKey:     arguments.ClientKey,
-		TLSServerName: arguments.TLSServerName,
-		Insecure:      arguments.Insecure,
-	}
-	if arguments.Insecure && (arguments.CACert != "" || arguments.ClientCert != "" || arguments.ClientKey != "") {
-		panic("VAULT_INSECURE cannot be combined with mTLS or custom CA configuration")
-	}
-	if arguments.ClientCert != "" || arguments.ClientKey != "" {
-		if arguments.ClientCert == "" || arguments.ClientKey == "" {
-			panic("Both VAULT_CLIENT_CERT and VAULT_CLIENT_KEY are required for mutual TLS")
-		}
-	}
-	if tlsConfig.CACert != "" || tlsConfig.ClientCert != "" || tlsConfig.ClientKey != "" || tlsConfig.TLSServerName != "" || arguments.Insecure {
-		if err := config.ConfigureTLS(tlsConfig); err != nil {
-			panic(fmt.Sprintf("Failed to configure Vault TLS: %v", err))
-		}
-	}
-
-	client, err := vault.NewClient(config)
+func connectToVault(arguments Arguments) (*vaultClient, error) {
+	client, err := newVaultClient(arguments)
 	if err != nil {
-		panic(fmt.Sprintf("Failed to create Vault client: %v", err))
+		return nil, err
 	}
-	client.SetHeaders(http.Header{"X-Vault-Backup-Protocol": []string{"client-cert-v1"}})
 	if arguments.Token != "" {
-		client.SetToken(arguments.Token)
-		return client
+		client.token = arguments.Token
+		return client, nil
 	}
 
 	// Authenticate with LDAP username/password
-	data := map[string]any{
+	loginData := map[string]any{
 		"password": arguments.Pass,
 	}
 	loginPath := fmt.Sprintf("auth/ldap/login/%s", arguments.User)
-	secret, err := client.Logical().Write(loginPath, data)
-	if err != nil || secret == nil || secret.Auth == nil {
-		panic(fmt.Sprintf("Failed to authenticate with LDAP: %s", formatVaultError(err)))
+	secret, err := client.write(loginPath, loginData)
+	if err != nil {
+		return nil, fmt.Errorf("authenticate with LDAP: %s", formatVaultError(err))
 	}
-	client.SetToken(secret.Auth.ClientToken)
-	return client
+	if secret == nil || secret.Auth == nil || secret.Auth.ClientToken == "" {
+		return nil, errors.New("authenticate with LDAP: response did not contain a client token")
+	}
+	client.token = secret.Auth.ClientToken
+	return client, nil
 }
 
-func backupSecrets(client *vault.Client, arguments Arguments) error {
+func backupSecrets(client *vaultClient, arguments Arguments) error {
 	if strings.HasSuffix(arguments.SecretPath, "/") {
 		return backupSecretFolder(client, arguments)
 	}
 	return backupSingleSecret(client, arguments)
 }
 
-func backupSecretFolder(client *vault.Client, arguments Arguments) error {
+func backupSecretFolder(client *vaultClient, arguments Arguments) error {
 	metadataPath := arguments.SecretName + "/metadata/" + arguments.SecretPath
-	list, err := client.Logical().List(metadataPath)
+	list, err := client.list(metadataPath)
 	if err != nil {
 		return fmt.Errorf("list folder %s: %s", arguments.SecretPath, formatVaultAPIError(err))
 	}
@@ -315,14 +289,14 @@ func backupSecretFolder(client *vault.Client, arguments Arguments) error {
 	return errors.Join(failures...)
 }
 
-func backupSingleSecret(client *vault.Client, arguments Arguments) error {
+func backupSingleSecret(client *vaultClient, arguments Arguments) error {
 	if arguments.SecretPath == "" || strings.Contains(arguments.SecretPath, "example-secret") {
 		fmt.Println("Skip secret " + arguments.SecretPath)
 		return nil
 	}
 
 	fullPath := arguments.SecretName + "/data/" + arguments.SecretPath
-	secretData, err := client.Logical().Read(fullPath)
+	secretData, err := client.read(fullPath)
 	if err != nil {
 		return fmt.Errorf("read secret %s: %s", arguments.SecretPath, formatVaultAPIError(err))
 	}
@@ -390,7 +364,7 @@ func parseKeyValueFile(content string) (map[string]interface{}, error) {
 	return result, nil
 }
 
-func restoreSecrets(client *vault.Client, arguments Arguments) error {
+func restoreSecrets(client *vaultClient, arguments Arguments) error {
 	// Check if input path exists
 	info, err := os.Stat(arguments.InputPath)
 	if err != nil {
@@ -426,7 +400,7 @@ func restoreSecrets(client *vault.Client, arguments Arguments) error {
 	return nil
 }
 
-func restoreFromFile(client *vault.Client, arguments Arguments, filePath string) error {
+func restoreFromFile(client *vaultClient, arguments Arguments, filePath string) error {
 	// Skip example-secret
 	if strings.Contains(filePath, "example-secret") {
 		fmt.Printf("Skipping example-secret file: %s\n", filePath)
@@ -506,98 +480,11 @@ func restoreFromFile(client *vault.Client, arguments Arguments, filePath string)
 		"data": secretData,
 	}
 
-	_, err = client.Logical().Write(fullPath, vaultData)
+	_, err = client.write(fullPath, vaultData)
 	if err != nil {
 		return fmt.Errorf("failed to write secret to Vault at %s: %s", fullPath, formatVaultAPIError(err))
 	}
 
 	fmt.Printf("Successfully restored secret to %s from %s\n", fullPath, filePath)
 	return nil
-}
-
-func formatVaultError(err error) string {
-	if err == nil {
-		return "unknown error"
-	}
-	if isClientCertificateHandshakeError(err) {
-		return "Vault rejected the client certificate during the TLS handshake. Check that the certificate is valid, matches the private key, and is trusted by the Vault server's client CA."
-	}
-	var responseErr *vault.ResponseError
-	if errors.As(err, &responseErr) {
-		details := strings.TrimSpace(strings.Join(responseErr.Errors, "; "))
-		switch responseErr.StatusCode {
-		case http.StatusLocked:
-			if details == "" {
-				details = "initial setup window expired"
-			}
-			return "Vault setup is locked (423): " + details
-		case http.StatusUnauthorized:
-			return formatVaultResponseMessage("Vault rejected the supplied credentials (401 Unauthorized).", details)
-		case http.StatusForbidden:
-			return formatVaultResponseMessage("Vault denied the request (403 Forbidden).", details)
-		case http.StatusUpgradeRequired:
-			return formatVaultResponseMessage("Vault requires a newer client (426 Upgrade Required).", details)
-		}
-		status := vaultHTTPStatus(responseErr.StatusCode)
-		if details == "" {
-			return status + " with no error details."
-		}
-		return status + ": " + details
-	}
-	return err.Error()
-}
-
-func isClientCertificateHandshakeError(err error) bool {
-	var networkErr *net.OpError
-	if !errors.As(err, &networkErr) || networkErr.Op != "remote error" {
-		return false
-	}
-	switch networkErr.Err.Error() {
-	case "tls: bad certificate",
-		"tls: unsupported certificate",
-		"tls: revoked certificate",
-		"tls: expired certificate",
-		"tls: unknown certificate",
-		"tls: unknown certificate authority",
-		"tls: certificate required":
-		return true
-	default:
-		return false
-	}
-}
-
-func formatVaultAPIError(err error) string {
-	var responseErr *vault.ResponseError
-	if !errors.As(err, &responseErr) {
-		return formatVaultError(err)
-	}
-	details := strings.TrimSpace(strings.Join(responseErr.Errors, "; "))
-	switch responseErr.StatusCode {
-	case http.StatusUnauthorized:
-		message := "Vault rejected the API token or client certificate (401 Unauthorized). Use a current managed API token (it may be invalid, expired, or revoked); if mTLS is enforced, check that the client certificate matches the token and is current."
-		return formatVaultResponseMessage(message, details)
-	case http.StatusForbidden:
-		message := "Vault denied this request (403 Forbidden). The authenticated token does not have permission to access this resource."
-		return formatVaultResponseMessage(message, details)
-	case http.StatusUpgradeRequired:
-		message := "Vault requires a newer vault-backup client (426 Upgrade Required). Upgrade to a version that supports the server's required API protocol."
-		return formatVaultResponseMessage(message, details)
-	default:
-		return formatVaultError(err)
-	}
-}
-
-func formatVaultResponseMessage(message, details string) string {
-	if details == "" {
-		return message
-	}
-	return message + " Server detail: " + details
-}
-
-func vaultHTTPStatus(statusCode int) string {
-	status := fmt.Sprintf("Vault returned HTTP %d", statusCode)
-	if statusText := http.StatusText(statusCode); statusText != "" {
-		status += " " + statusText
-	}
-	return status
 }

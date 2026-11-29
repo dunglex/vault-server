@@ -18,7 +18,11 @@ func main() {
 	}
 
 	// Connect to Vault
-	client := connectToVault(arguments)
+	client, err := connectToVault(arguments)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "vault-backup failed: %v\n", err)
+		os.Exit(1)
+	}
 
 	if arguments.RestoreMode {
 		// Restore secrets from backup files to Vault
