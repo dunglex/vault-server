@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"vault-backup/internal/backup"
+	"vault-server/internal/backup"
 )
 
 type serverBackupConfig struct {

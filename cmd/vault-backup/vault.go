@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"vault-backup/internal/yaml"
+	"vault-server/internal/yaml"
 )
 
 func sortMapKeys(data map[string]any) []string {

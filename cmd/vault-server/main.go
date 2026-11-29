@@ -34,11 +34,11 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
-	"vault-backup/internal/acme"
-	"vault-backup/internal/backup"
-	"vault-backup/internal/cron"
-	"vault-backup/internal/operator"
-	timezonecatalog "vault-backup/internal/timezone"
+	"vault-server/internal/acme"
+	"vault-server/internal/backup"
+	"vault-server/internal/cron"
+	"vault-server/internal/operator"
+	timezonecatalog "vault-server/internal/timezone"
 )
 
 const (

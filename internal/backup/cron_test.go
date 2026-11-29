@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"vault-backup/internal/cron"
+	"vault-server/internal/cron"
 )
 
 func TestCronUsesFiveFieldsAndRejectsSix(t *testing.T) {

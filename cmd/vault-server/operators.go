@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"vault-backup/internal/operator"
+	"vault-server/internal/operator"
 )
 
 const operatorExtensionEnabledSetting = "operator_extension_enabled"

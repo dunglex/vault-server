@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	timezonecatalog "vault-backup/internal/timezone"
+	timezonecatalog "vault-server/internal/timezone"
 )
 
 type accountTimezoneRequest struct {

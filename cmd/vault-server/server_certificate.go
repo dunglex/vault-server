@@ -24,7 +24,7 @@ import (
 	"sync"
 	"time"
 
-	internalacme "vault-backup/internal/acme"
+	internalacme "vault-server/internal/acme"
 
 	"golang.org/x/net/idna"
 )

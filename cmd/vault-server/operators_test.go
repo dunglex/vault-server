@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
-	"vault-backup/internal/operator"
+	"vault-server/internal/operator"
 )
 
 func TestEnableOperatorsExtensionInitializesEncryptedDatabase(t *testing.T) {

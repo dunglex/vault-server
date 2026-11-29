@@ -1,4 +1,4 @@
-module vault-backup
+module vault-server
 
 go 1.26.5
 

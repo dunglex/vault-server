@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"time"
 
-	"vault-backup/internal/operator"
+	"vault-server/internal/operator"
 )
 
 type secretMountAccess struct {

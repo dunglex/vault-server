@@ -6,7 +6,7 @@ import (
 	"log"
 	"os"
 	"runtime/debug"
-	"vault-backup/internal/mkcert"
+	"vault-server/internal/mkcert"
 )
 
 const shortUsage = `Usage of mkcert:

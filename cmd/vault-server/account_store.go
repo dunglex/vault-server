@@ -4,7 +4,7 @@ import (
 	"database/sql"
 	"net/http"
 
-	"vault-backup/internal/operator"
+	"vault-server/internal/operator"
 )
 
 type accountRecord struct {

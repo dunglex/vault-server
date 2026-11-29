@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"vault-backup/internal/cron"
+	"vault-server/internal/cron"
 )
 
 type Dependencies struct {

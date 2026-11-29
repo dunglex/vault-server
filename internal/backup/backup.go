@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"vault-backup/internal/cron"
+	"vault-server/internal/cron"
 )
 
 const (
