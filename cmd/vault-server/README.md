@@ -532,6 +532,8 @@ granted the exact mount they use.
 server maintains a materialized listing index alongside secret version changes;
 only current versions that are neither deleted nor destroyed appear in the
 listing. Existing secrets are indexed during database initialization.
+JSON API responses are gzip-compressed when the request includes
+`Accept-Encoding: gzip`; responses vary on `Accept-Encoding`.
 
 ```bash
 # Read a KV secret

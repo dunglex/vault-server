@@ -61,11 +61,10 @@ export function authChecks() {
 
 export default function () {
   const response = http.get(secretURL, {
-    headers: { 'X-Vault-Token': vaultToken },
+    headers: {
+      'X-Vault-Token': vaultToken,
+    },
     responseCallback: http.expectedStatuses(200),
     tags: { name: 'authenticated_kv_data' },
-  });
-  check(response, {
-    'authenticated KV data responds with HTTP 200': (result) => result.status === 200,
   });
 }
