@@ -754,6 +754,31 @@ textarea {
   margin-bottom: 0;
 }
 
+.secret-filter-row {
+  align-items: flex-end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.2rem;
+  margin-bottom: 1.6rem;
+}
+
+.secret-filter-field {
+  flex: 1 1 24rem;
+  margin: 0;
+  min-width: 18rem;
+}
+
+.secret-filter-field select {
+  margin-bottom: 0;
+  width: 100%;
+}
+
+.secret-filter-summary {
+  flex: 0 0 auto;
+  margin: 0 0 0.8rem;
+  white-space: nowrap;
+}
+
 .secret-breadcrumb {
   margin-bottom: 1.6rem;
   min-width: 0;
