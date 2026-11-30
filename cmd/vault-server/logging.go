@@ -362,10 +362,6 @@ type requestTrackedRows struct {
 	once      sync.Once
 }
 
-func trackDBRows(r *http.Request, query func() (*sql.Rows, error)) (*requestTrackedRows, error) {
-	return trackDBRowsNamed(r, "other", query)
-}
-
 func trackDBRowsNamed(r *http.Request, operation string, query func() (*sql.Rows, error)) (*requestTrackedRows, error) {
 	started := time.Now()
 	rows, err := query()
