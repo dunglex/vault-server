@@ -2507,11 +2507,7 @@ func (s *server) browseSecrets(w http.ResponseWriter, r *http.Request) {
 }
 
 func secretGroup(path string) string {
-	parts := strings.Split(strings.Trim(path, "/"), "/")
-	if len(parts) < 2 {
-		return parts[0]
-	}
-	return strings.Join(parts[:2], "/")
+	return strings.SplitN(strings.Trim(path, "/"), "/", 2)[0]
 }
 
 func (s *server) listAuditEvents(w http.ResponseWriter, r *http.Request) {

@@ -668,7 +668,7 @@ func TestBrowseSecretsGroupsAndPaginates(t *testing.T) {
 		secretsDB: db,
 		sessions:  map[string]sessionInfo{"session": {role: "admin", expiresAt: time.Now().Add(time.Minute)}},
 	}
-	request := httptest.NewRequest(http.MethodGet, "/v1/secrets-browser?group=dummy%2Fapp&limit=10&offset=1", nil)
+	request := httptest.NewRequest(http.MethodGet, "/v1/secrets-browser?group=dummy&limit=10&offset=1", nil)
 	request.AddCookie(&http.Cookie{Name: "vault_session", Value: "session"})
 	response := httptest.NewRecorder()
 	s.browseSecrets(response, request)
@@ -678,24 +678,24 @@ func TestBrowseSecretsGroupsAndPaginates(t *testing.T) {
 	}
 	body := response.Body.String()
 	for _, want := range []string{
-		`"group":"dummy/app"`,
+		`"group":"dummy"`,
 		`"paths":["dummy/app/secret2","dummy/app/z-nested/secret3"]`,
 		`"total":3`,
 		`"count":3`,
-		`"name":"production/database"`,
+		`"name":"production"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("browse response %q does not contain %q", body, want)
 		}
 	}
-	nestedRequest := httptest.NewRequest(http.MethodGet, "/v1/secrets-browser?group=dummy%2Fapp%2Fz-nested", nil)
+	nestedRequest := httptest.NewRequest(http.MethodGet, "/v1/secrets-browser?group=dummy", nil)
 	nestedRequest.AddCookie(&http.Cookie{Name: "vault_session", Value: "session"})
 	nestedResponse := httptest.NewRecorder()
 	s.browseSecrets(nestedResponse, nestedRequest)
 	if nestedResponse.Code != http.StatusOK ||
-		!strings.Contains(nestedResponse.Body.String(), `"group":"dummy/app/z-nested"`) ||
-		!strings.Contains(nestedResponse.Body.String(), `"paths":["dummy/app/z-nested/secret3"]`) {
-		t.Fatalf("nested browse response = status %d, body %s", nestedResponse.Code, nestedResponse.Body.String())
+		!strings.Contains(nestedResponse.Body.String(), `"group":"dummy"`) ||
+		!strings.Contains(nestedResponse.Body.String(), `"total":3`) {
+		t.Fatalf("first-prefix browse response = status %d, body %s", nestedResponse.Code, nestedResponse.Body.String())
 	}
 	allRequest := httptest.NewRequest(http.MethodGet, "/v1/secrets-browser?all=true&limit=10&offset=1", nil)
 	allRequest.AddCookie(&http.Cookie{Name: "vault_session", Value: "session"})
