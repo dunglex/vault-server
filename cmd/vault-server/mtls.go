@@ -284,10 +284,6 @@ func apiTokenFromRequest(r *http.Request) string {
 	return token
 }
 
-func (s *server) lookupActiveAPIToken(token string, tokenID *int64) error {
-	return s.lookupActiveAPITokenForRequest(nil, token, tokenID)
-}
-
 func (s *server) lookupActiveAPITokenForRequest(r *http.Request, token string, tokenID *int64) error {
 	if token == "" {
 		return sql.ErrNoRows

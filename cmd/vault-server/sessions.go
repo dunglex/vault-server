@@ -194,10 +194,6 @@ func (s *server) removeSessionFromCache(token string) {
 	s.mu.Unlock()
 }
 
-func (s *server) removePersistentSession(token string) {
-	s.removePersistentSessionForRequest(nil, token)
-}
-
 func (s *server) removePersistentSessionForRequest(r *http.Request, token string) {
 	for _, db := range []*sql.DB{s.db, s.operatorDB} {
 		if db == nil {

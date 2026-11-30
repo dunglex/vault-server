@@ -414,10 +414,6 @@ func (s *server) verifyAccountSecondFactorForRequest(r *http.Request, username, 
 	return s.consumeRecoveryCodeForRequest(r, username, code, role)
 }
 
-func (s *server) consumeRecoveryCode(username, code string, roles ...string) (bool, error) {
-	return s.consumeRecoveryCodeForRequest(nil, username, code, roles...)
-}
-
 func (s *server) consumeRecoveryCodeForRequest(r *http.Request, username, code string, roles ...string) (bool, error) {
 	role := "admin"
 	if len(roles) != 0 {

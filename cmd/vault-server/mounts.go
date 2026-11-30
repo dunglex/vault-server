@@ -3,7 +3,6 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -39,10 +38,6 @@ func (s *server) mountExists(mount string, includeDeleted bool) (bool, error) {
 	var exists bool
 	err := s.secretsDB.QueryRow(query, mount).Scan(&exists)
 	return exists, err
-}
-
-func (s *server) activeMountNames() ([]string, error) {
-	return s.activeMountNamesForRequest(nil)
 }
 
 func (s *server) activeMountNamesForRequest(r *http.Request) ([]string, error) {
@@ -532,5 +527,3 @@ func migrateSecretNamespace(db *sql.DB) error {
 	}
 	return initializeSecretListingCache(db)
 }
-
-var errMountNotFound = errors.New("secret mount not found")

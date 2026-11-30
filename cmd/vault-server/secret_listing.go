@@ -79,10 +79,6 @@ func initializeSecretListingCache(db *sql.DB) error {
 	return tx.Commit()
 }
 
-func currentSecretIsVisible(tx *sql.Tx, path string) (bool, error) {
-	return currentSecretIsVisibleForRequest(nil, tx, path)
-}
-
 func currentSecretIsVisibleForRequest(r *http.Request, tx *sql.Tx, path string) (bool, error) {
 	var visible bool
 	_, err := measureDBQuery(r, func() (struct{}, error) {
@@ -99,10 +95,6 @@ func currentSecretIsVisibleForRequest(r *http.Request, tx *sql.Tx, path string) 
 		).Scan(&visible)
 	})
 	return visible, err
-}
-
-func syncSecretListingVisibility(tx *sql.Tx, path string, wasVisible bool) error {
-	return syncSecretListingVisibilityForRequest(nil, tx, path, wasVisible)
 }
 
 func syncSecretListingVisibilityForRequest(r *http.Request, tx *sql.Tx, path string, wasVisible bool) error {
