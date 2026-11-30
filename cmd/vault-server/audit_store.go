@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -63,7 +64,7 @@ func openAnnualAuditStore(basePath, password string) (*auditStore, error) {
 		return nil, fmt.Errorf("create audit database directory: %w", err)
 	}
 	if err := os.Chmod(filepath.Dir(basePath), 0700); err != nil {
-		return nil, fmt.Errorf("restrict audit database directory permissions: %w", err)
+		log.Printf("WARNING: could not restrict audit database directory permissions: %v", err)
 	}
 	if err := migratePlaintextAnnualAuditDatabases(basePath, password); err != nil {
 		return nil, err
@@ -75,15 +76,14 @@ func openAnnualAuditStore(basePath, password string) (*auditStore, error) {
 	year := time.Now().UTC().Year()
 	path := annualAuditPath(basePath, year)
 	if err := os.Chmod(path, 0600); err != nil && !os.IsNotExist(err) {
-		return nil, fmt.Errorf("restrict active audit database permissions: %w", err)
+		log.Printf("WARNING: could not restrict active audit database permissions: %v", err)
 	}
 	db, err := openAuditDatabase(path, password)
 	if err != nil {
 		return nil, fmt.Errorf("open active audit database for %d: %w", year, err)
 	}
 	if err := os.Chmod(path, 0600); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("restrict active audit database permissions: %w", err)
+		log.Printf("WARNING: could not restrict active audit database permissions after opening: %v", err)
 	}
 
 	store := &auditStore{
