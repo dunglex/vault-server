@@ -13,7 +13,7 @@ Shared HTTP client, server lifecycle, and assertion helpers live in
 Run the complete Vault server integration suite from the repository root:
 
 ```bash
-python3 ./test_vault_server.py
+python3 ./tests/test_vault_server.py
 ```
 
 The runner builds the server, starts isolated HTTP and HTTPS listeners with
@@ -34,7 +34,7 @@ storage, including a database backup/restore round trip:
 Run the complete Vault backup integration suite from the repository root:
 
 ```bash
-python3 ./test_vault_backup.py
+python3 ./tests/test_vault_backup.py
 ```
 
 The runner builds the backup and server binaries, starts an isolated server,

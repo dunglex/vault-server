@@ -21,12 +21,12 @@ See each application's guide for configuration, deployment, and tests:
 - [`vault-backup` guide](cmd/vault-backup/README.md)
 - [`vault-server` guide](cmd/vault-server/README.md)
 
-## Testings
+## Testing
 
 - Python 3.10 or later
 
 Automation tests:
 
- - For tests using actual server (non-prod) [`test_data`](test_data/README.md)
- - For tests using a test server [`tests`](test/README.md)
+ - For test data and restore helpers: [`test_data`](test_data/README.md)
+ - For integration tests using isolated test servers: [`tests`](tests/README.md)
  

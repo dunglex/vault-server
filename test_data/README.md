@@ -5,7 +5,7 @@ paths (without the `.json` extension), and each JSON file contains that
 secret's value:
 
 ```bash
-python3 ./generate_dummy_secrets.py \
+python3 ./test_data/generate_dummy_secrets.py \
   --count 1000 \
   --prefix apps/production \
   --prefix databases/postgres \

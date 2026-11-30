@@ -18,4 +18,4 @@
 - Preserve security defaults: HTTPS by default, HTTP only when explicitly configured, proxy forwarding headers trusted only from configured proxies, shared login throttling, restricted file permissions, database-aware health checks, and graceful shutdown.
 - When changing configuration, API routes, persistence, authentication, or validation, update directly related docs and focused tests. Keep web and API behavior consistent where they share functionality.
 - Python integration tests in `tests/` use the standard library and exercise the Go binaries. Run focused tests where possible; the main suites are `python3 tests/test_vault_server.py`, `python3 tests/test_vault_backup.py`, and `go test ./...`.
-- Keep test scripts in Python; `tests/generate_dummy_secrets.py` is a data-generation utility, not a server or backup test suite.
+- Keep test scripts in Python; `test_data/generate_dummy_secrets.py` is a data-generation utility, not a server or backup test suite.

@@ -15,7 +15,7 @@ The bundled mkcert helper creates a certificate for `localhost`, `127.0.0.1`, an
 ```bash
 ./scripts/build.sh
 ./bin/mkcert -install
-./tests/start-vault-server.sh
+./scripts/start-vault-server.sh
 ```
 
 Open `https://localhost:8200/`. The server certificate and key are stored in
@@ -23,7 +23,7 @@ Open `https://localhost:8200/`. The server certificate and key are stored in
 restricted to mode `0700`, and both files to `0600`. Keep the local CA private
 key in its CA root directory protected.
 
-The startup script uses `tests/data/vault.db`, `tests/data/vault.db.key`, and generates a setup key only until the first account is created.
+The startup script uses `data/vault.db`, `data/vault.db.key`, and `data/vault-secrets.db`. It generates a setup key only until the first account is created.
 
 An unconfigured server allows initial administrator setup for 20 minutes. The setup window is stored in the database, so restarting the server does not reset it. After expiry, the setup page returns `423 Locked` until an administrator resets the unconfigured server's database state.
 
@@ -591,7 +591,7 @@ The integration test creates a temporary HTTPS certificate, starts isolated HTTP
 To populate a running server with dummy secrets, create a managed API token in the web panel and run:
 
 ```bash
-python3 ./generate_dummy_secrets.py \
+python3 ./test_data/generate_dummy_secrets.py \
   --count 1000 \
   --prefix apps/production \
   --prefix databases/postgres \
@@ -600,7 +600,7 @@ python3 ./generate_dummy_secrets.py \
 ./scripts/build.sh
 VAULT_URL=https://vault.example:8200/api \
 VAULT_TOKEN="$VAULT_API_TOKEN" \
-python3 ./restore_dummy_secrets.py
+python3 ./test_data/restore_dummy_secrets_with_vault_backup.py --insecure-tls
 ```
 
 The generator writes JSON files into `test_data/`; their paths become Vault
