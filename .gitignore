@@ -1,7 +1,7 @@
 .vs
 *.ini
-*.json
 *.env
+*.json
 *.log
 __pycache__/
 *.pyc
@@ -11,3 +11,4 @@ k6
 /data/
 /test_data/*.pem
 /logs/
+!internal/timezone/data.json
