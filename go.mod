@@ -4,7 +4,13 @@ go 1.26.5
 
 require (
 	github.com/CovenantSQL/go-sqlite3-encrypt v1.13.0
+	github.com/segmentio/kafka-go v0.4.51
 	golang.org/x/crypto v0.59.0
+)
+
+require (
+	github.com/klauspost/compress v1.15.9 // indirect
+	github.com/pierrec/lz4/v4 v4.1.15 // indirect
 )
 
 require (
