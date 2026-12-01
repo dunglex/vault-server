@@ -86,11 +86,12 @@ func (s *server) routeKVAPI(w http.ResponseWriter, r *http.Request) {
 	r.SetPathValue("mount", mount)
 	r.SetPathValue("path", path)
 	switch {
-	case operation == "data" && (r.Method == http.MethodGet || r.Method == http.MethodPut || r.Method == http.MethodDelete):
+	case operation == "data" && (r.Method == http.MethodGet || r.Method == http.MethodPut ||
+		r.Method == http.MethodPost || r.Method == http.MethodPatch || r.Method == http.MethodDelete):
 		switch r.Method {
 		case http.MethodGet:
 			s.getKVSecret(w, r)
-		case http.MethodPut:
+		case http.MethodPut, http.MethodPost, http.MethodPatch:
 			s.putKVSecret(w, r)
 		case http.MethodDelete:
 			s.deleteKVSecret(w, r)

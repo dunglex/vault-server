@@ -317,3 +317,92 @@ func TestAuditStoreSynchronouslyPersistsConcurrentRecords(t *testing.T) {
 		t.Fatalf("read persisted audit events: %v", err)
 	}
 }
+
+func TestAuditStoreVerifiesIntegrityAndDetectsTampering(t *testing.T) {
+	basePath := filepath.Join(t.TempDir(), "audit.db")
+	store, err := openAnnualAuditStore(basePath, auditTestPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	for index := 0; index < 3; index++ {
+		if err := store.Record(
+			now.Unix(),
+			"integrity_test",
+			"success",
+			fmt.Sprintf("actor-%d", index),
+			"127.0.0.1",
+			"api",
+			"kv/app/database",
+			"",
+		); err != nil {
+			_ = store.Close()
+			t.Fatal(err)
+		}
+	}
+	result, err := store.VerifyYear(now.Year())
+	if err != nil {
+		_ = store.Close()
+		t.Fatal(err)
+	}
+	if !result.Valid || result.RecordCount != 3 || result.LastSequence != 3 {
+		_ = store.Close()
+		t.Fatalf("initial audit verification = %+v", result)
+	}
+	if err := store.withYear(now.Year(), func(db *sql.DB) error {
+		_, err := db.Exec("UPDATE audit_events SET outcome = 'failure' WHERE event_sequence = 2")
+		return err
+	}); err != nil {
+		_ = store.Close()
+		t.Fatal(err)
+	}
+	result, err = store.VerifyYear(now.Year())
+	if err != nil {
+		_ = store.Close()
+		t.Fatal(err)
+	}
+	if result.Valid || result.FailureSequence != 2 || result.Failure != "audit event record hash does not match" {
+		_ = store.Close()
+		t.Fatalf("tampered audit verification = %+v", result)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openAnnualAuditStore(basePath, auditTestPassword); err == nil {
+		t.Fatal("reopening accepted a tampered audit chain")
+	}
+}
+
+func TestAuditStoreMigratesExistingEventsIntoIntegrityChain(t *testing.T) {
+	basePath := filepath.Join(t.TempDir(), "audit.db")
+	year := time.Now().UTC().Year() - 1
+	path := annualAuditPath(basePath, year)
+	db, err := openAuditDatabase(path, auditTestPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO audit_events(created_at, action, outcome, actor, client_ip, source, resource, detail)
+		VALUES (?, 'read', 'success', 'legacy-actor', '127.0.0.1', 'web', 'kv/app/database', '')`,
+		time.Date(year, time.January, 2, 3, 0, 0, 0, time.UTC).Unix(),
+	); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := openAnnualAuditStore(basePath, auditTestPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	result, err := store.VerifyYear(year)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Valid || result.RecordCount != 1 || result.FirstSequence != 1 {
+		t.Fatalf("migrated audit verification = %+v", result)
+	}
+}

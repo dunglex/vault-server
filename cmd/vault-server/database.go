@@ -632,13 +632,20 @@ func openAuditDatabaseWithKey(path string, key []byte) (*sql.DB, error) {
 			client_ip TEXT NOT NULL,
 			source TEXT NOT NULL,
 			resource TEXT NOT NULL,
-			detail TEXT NOT NULL
+			detail TEXT NOT NULL,
+			event_sequence INTEGER,
+			previous_hash TEXT,
+			record_hash TEXT
 		);
 		CREATE INDEX IF NOT EXISTS idx_audit_events_created_at ON audit_events(created_at DESC);
 		CREATE INDEX IF NOT EXISTS idx_audit_events_action ON audit_events(action);
 		CREATE INDEX IF NOT EXISTS idx_audit_events_outcome ON audit_events(outcome);
 		CREATE INDEX IF NOT EXISTS idx_audit_events_actor ON audit_events(actor);
 	`); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureAuditIntegrityColumns(db); err != nil {
 		_ = db.Close()
 		return nil, err
 	}

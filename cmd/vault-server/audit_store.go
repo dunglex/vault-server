@@ -20,22 +20,27 @@ const (
 	auditBatchMaxEvents = 64
 	auditBatchWindow    = 2 * time.Millisecond
 	auditQueueCapacity  = 1024
-	auditInsertSQL      = `INSERT INTO audit_events(created_at, action, outcome, actor, client_ip, source, resource, detail)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+	auditInsertSQL      = `INSERT INTO audit_events(
+		created_at, action, outcome, actor, client_ip, source, resource, detail,
+		event_sequence, previous_hash, record_hash
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 )
 
 type auditStore struct {
-	mu         sync.Mutex
-	submitMu   sync.RWMutex
-	closeOnce  sync.Once
-	basePath   string
-	password   string
-	activeDB   *sql.DB
-	activeYear int
-	writeQueue chan *auditWriteRequest
-	writerDone chan struct{}
-	closed     bool
-	closeErr   error
+	mu            sync.Mutex
+	submitMu      sync.RWMutex
+	closeOnce     sync.Once
+	basePath      string
+	password      string
+	activeDB      *sql.DB
+	activeYear    int
+	writeQueue    chan *auditWriteRequest
+	writerDone    chan struct{}
+	integrityKey  []byte
+	chainSequence int64
+	chainHash     string
+	closed        bool
+	closeErr      error
 }
 
 type auditWriteRequest struct {
@@ -72,6 +77,9 @@ func openAnnualAuditStore(basePath, password string) (*auditStore, error) {
 	if err := migrateLegacyAuditDatabase(basePath, password); err != nil {
 		return nil, err
 	}
+	if err := prepareAnnualAuditIntegrity(basePath, password); err != nil {
+		return nil, fmt.Errorf("prepare audit integrity chain: %w", err)
+	}
 
 	year := time.Now().UTC().Year()
 	path := annualAuditPath(basePath, year)
@@ -85,14 +93,27 @@ func openAnnualAuditStore(basePath, password string) (*auditStore, error) {
 	if err := os.Chmod(path, 0600); err != nil {
 		log.Printf("WARNING: could not restrict active audit database permissions after opening: %v", err)
 	}
+	key, err := loadAuditDatabaseKey(path, password)
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	chain, err := prepareAuditDatabaseIntegrity(db, key)
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 
 	store := &auditStore{
-		basePath:   basePath,
-		password:   password,
-		activeDB:   db,
-		activeYear: year,
-		writeQueue: make(chan *auditWriteRequest, auditQueueCapacity),
-		writerDone: make(chan struct{}),
+		basePath:      basePath,
+		password:      password,
+		activeDB:      db,
+		activeYear:    year,
+		writeQueue:    make(chan *auditWriteRequest, auditQueueCapacity),
+		writerDone:    make(chan struct{}),
+		integrityKey:  deriveAuditIntegrityKey(key),
+		chainSequence: chain.Sequence,
+		chainHash:     chain.Hash,
 	}
 	go store.runAuditWriter()
 	if err := store.sealOlderDatabases(year); err != nil {
@@ -705,6 +726,19 @@ func (s *auditStore) rotateLocked(year int) error {
 	}
 	s.activeDB = db
 	s.activeYear = year
+	key, err := loadAuditDatabaseKey(path, s.password)
+	if err != nil {
+		_ = db.Close()
+		return err
+	}
+	chain, err := prepareAuditDatabaseIntegrity(db, key)
+	if err != nil {
+		_ = db.Close()
+		return err
+	}
+	s.integrityKey = deriveAuditIntegrityKey(key)
+	s.chainSequence = chain.Sequence
+	s.chainHash = chain.Hash
 	return nil
 }
 
@@ -814,6 +848,8 @@ func (s *auditStore) writeAuditBatch(batch []*auditWriteRequest) {
 
 func (s *auditStore) insertAuditEvents(batch []*auditWriteRequest) ([]int, error) {
 	queryCounts := make([]int, len(batch))
+	nextSequence := s.chainSequence
+	nextHash := s.chainHash
 	tx, err := s.activeDB.Begin()
 	if err != nil {
 		return queryCounts, fmt.Errorf("begin audit batch transaction: %w", err)
@@ -833,6 +869,19 @@ func (s *auditStore) insertAuditEvents(batch []*auditWriteRequest) ([]int, error
 
 	for index, request := range batch {
 		queryCounts[index] = 1
+		record := auditChainRecord{
+			Sequence:  nextSequence + 1,
+			CreatedAt: request.createdAt,
+			Action:    request.action,
+			Outcome:   request.outcome,
+			Actor:     request.actor,
+			ClientIP:  request.clientIP,
+			Source:    request.source,
+			Resource:  request.resource,
+			Detail:    request.detail,
+			Previous:  nextHash,
+		}
+		recordHash := auditRecordHash(s.integrityKey, record)
 		if _, err := statement.Exec(
 			request.createdAt,
 			request.action,
@@ -842,19 +891,65 @@ func (s *auditStore) insertAuditEvents(batch []*auditWriteRequest) ([]int, error
 			request.source,
 			request.resource,
 			request.detail,
+			record.Sequence,
+			record.Previous,
+			recordHash,
 		); err != nil {
 			return queryCounts, fmt.Errorf("insert audit event: %w", err)
 		}
+		nextSequence = record.Sequence
+		nextHash = recordHash
 	}
 	if err := statement.Close(); err != nil {
 		statementOpen = false
 		return queryCounts, fmt.Errorf("close audit batch insert: %w", err)
 	}
 	statementOpen = false
+	result, err := tx.Exec(`
+		UPDATE audit_chain_state
+		SET last_sequence = ?, last_hash = ?
+		WHERE id = 1 AND version = ?`,
+		nextSequence, nextHash, auditChainVersion,
+	)
+	if err != nil {
+		return queryCounts, fmt.Errorf("update audit chain state: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return queryCounts, fmt.Errorf("check audit chain state: %w", err)
+	}
+	if affected != 1 {
+		return queryCounts, fmt.Errorf("audit chain state update affected %d rows", affected)
+	}
 	if err := tx.Commit(); err != nil {
 		return queryCounts, fmt.Errorf("commit audit batch: %w", err)
 	}
+	s.chainSequence = nextSequence
+	s.chainHash = nextHash
 	return queryCounts, nil
+}
+
+func (s *auditStore) VerifyYear(year int) (auditIntegrityResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	path := annualAuditPath(s.basePath, year)
+	var db *sql.DB
+	if year == s.activeYear && s.activeDB != nil {
+		db = s.activeDB
+	} else {
+		var err error
+		db, err = openAuditDatabaseReadOnly(path, s.password)
+		if err != nil {
+			return auditIntegrityResult{}, fmt.Errorf("open audit database for %d: %w", year, err)
+		}
+		defer db.Close()
+	}
+	key, err := loadAuditDatabaseKey(path, s.password)
+	if err != nil {
+		return auditIntegrityResult{}, err
+	}
+	return verifyAuditDatabase(db, deriveAuditIntegrityKey(key), year), nil
 }
 
 func (s *auditStore) Close() error {

@@ -188,6 +188,21 @@ plaintext records are migrated to encrypted yearly files, and the plaintext
 copies are removed only after successful migration. Audit databases store
 event metadata only, never secret values or raw tokens.
 
+Every audit event is part of an HMAC-SHA-256 hash chain. The sequence, previous
+hash, and record hash are stored with the encrypted event, and the chain state
+is checked when the server starts. Existing unchained databases are migrated
+once at startup. Administrators can verify a year from the web session with:
+
+```bash
+curl --cookie "vault_session=$VAULT_SESSION" \
+  "https://vault.example:8200/v1/audit/verify?year=2026"
+```
+
+The response includes the number of records and the first and last verified
+hashes. For an invalid chain it identifies the first failing sequence and
+reason without returning audit record bodies. The verification operation is
+not available to Operators or API tokens.
+
 HTTP access logs and server error logs are written to standard output by default.
 Admins can enable **Also write access and error logs to files** on the Security
 page; file logging is disabled by default and duplicates the stdout logs. Files
@@ -573,6 +588,12 @@ Open `/secrets.html` to browse secrets grouped by their first two path segments 
 Secret path segments and mount-name segments are 1–127 characters and may contain only ASCII letters, digits, and hyphens. Underscores and dots are rejected. Secret paths are unique within each mount.
 
 Each successful write creates a monotonically increasing version; prior versions are retained. The API accepts `options.cas` on writes (`0` means create-only; a positive value must match the current version) and accepts `?version=N` on reads. `DELETE /data/{path}` soft-deletes the current version. Use `POST /delete/{path}`, `POST /undelete/{path}`, and `POST /destroy/{path}` with `{"versions":[N,...]}` to manage selected versions. Destroying a version clears its ciphertext from the active database and cannot be undone through the API; this operation requires a token created by an active administrator. Database backups or SQLite WAL files created before destruction may still contain the prior encrypted data. Version metadata is available from `GET /metadata/{path}`. These endpoints require a token grant for the API route's mount.
+
+KV writes accept `PUT` and `POST`. `PATCH /data/{path}` merges the provided
+top-level fields into the current secret while preserving unspecified fields;
+when `options.cas` is omitted, the patch is protected by the current version's
+CAS value. Patching a path without a visible current version returns `400`.
+Malformed JSON and multiple JSON values in one request are rejected.
 
 ## Audit log
 

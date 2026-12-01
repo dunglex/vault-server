@@ -581,6 +581,7 @@ func main() {
 	mux.HandleFunc("GET /v1/account/timezones", s.listAccountTimezones)
 	mux.HandleFunc("PUT /v1/account/timezone", s.updateAccountTimezone)
 	mux.HandleFunc("GET /v1/audit/years", s.listAuditYears)
+	mux.HandleFunc("GET /v1/audit/verify", s.verifyAuditIntegrity)
 	mux.HandleFunc("GET /v1/audit", s.listAuditEvents)
 
 	// API endpoints: require bearer/X-Vault-Token authentication.
@@ -590,6 +591,7 @@ func main() {
 	mux.HandleFunc("GET /api/v1/{route...}", s.routeKVAPI)
 	mux.HandleFunc("PUT /api/v1/{route...}", s.routeKVAPI)
 	mux.HandleFunc("DELETE /api/v1/{route...}", s.routeKVAPI)
+	mux.HandleFunc("PATCH /api/v1/{route...}", s.routeKVAPI)
 	mux.HandleFunc("LIST /api/v1/{route...}", s.routeKVAPI)
 	mux.HandleFunc("POST /api/v1/{route...}", s.routeKVAPI)
 
@@ -1944,7 +1946,13 @@ func (s *server) putKVSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req secretRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Data == nil {
+	decoder := json.NewDecoder(r.Body)
+	if err := decoder.Decode(&req); err != nil || req.Data == nil {
+		s.recordAuditEvent(r, action, "failure", s.auditRequestActor(r, source), source, path, "invalid_request")
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid secret data"})
+		return
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
 		s.recordAuditEvent(r, action, "failure", s.auditRequestActor(r, source), source, path, "invalid_request")
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid secret data"})
 		return
@@ -1954,7 +1962,40 @@ func (s *server) putKVSecret(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "compare-and-set version must not be negative"})
 		return
 	}
-	plaintext, err := json.Marshal(req.Data)
+	data := req.Data
+	if r.Method == http.MethodPatch {
+		versionRecord, err := s.readSecretVersion(path, nil)
+		if err != nil {
+			if err == sql.ErrNoRows || errors.Is(err, errSecretDeleted) || errors.Is(err, errSecretDestroyed) {
+				s.recordAuditEvent(r, "update", "failure", s.auditRequestActor(r, source), source, path, "not_found")
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "cannot patch a secret with no current version"})
+				return
+			}
+			s.recordAuditEvent(r, "update", "failure", s.auditRequestActor(r, source), source, path, "storage_error")
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read current secret"})
+			return
+		}
+		currentPlaintext, err := s.decryptSecret(versionRecord.Data.String)
+		if err != nil {
+			s.recordAuditEvent(r, "update", "failure", s.auditRequestActor(r, source), source, path, "storage_error")
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "invalid stored secret"})
+			return
+		}
+		merged := make(map[string]any)
+		if err := json.Unmarshal(currentPlaintext, &merged); err != nil {
+			s.recordAuditEvent(r, "update", "failure", s.auditRequestActor(r, source), source, path, "storage_error")
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "invalid stored secret"})
+			return
+		}
+		for key, value := range req.Data {
+			merged[key] = value
+		}
+		data = merged
+		if req.Options.CAS == nil {
+			req.Options.CAS = &versionRecord.Version
+		}
+	}
+	plaintext, err := json.Marshal(data)
 	if err != nil {
 		s.recordAuditEvent(r, action, "failure", s.auditRequestActor(r, source), source, path, "invalid_request")
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid secret data"})
@@ -2778,6 +2819,44 @@ func (s *server) listAuditYears(w http.ResponseWriter, r *http.Request) {
 		years = visibleYears
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"years": years})
+}
+
+func (s *server) verifyAuditIntegrity(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
+	year := time.Now().UTC().Year()
+	if raw := strings.TrimSpace(r.URL.Query().Get("year")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1970 || parsed > 9999 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid year"})
+			return
+		}
+		year = parsed
+	}
+	years, err := s.auditStore.AvailableYears()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not list audit years"})
+		return
+	}
+	exists := false
+	for _, available := range years {
+		if available == year {
+			exists = true
+			break
+		}
+	}
+	if !exists {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no audit database for selected year"})
+		return
+	}
+	result, err := s.auditStore.VerifyYear(year)
+	if err != nil {
+		log.Printf("ERROR: could not verify audit integrity for %d: %v", year, err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not verify selected audit year"})
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *server) requireOperatorAudit(w http.ResponseWriter, r *http.Request) bool {

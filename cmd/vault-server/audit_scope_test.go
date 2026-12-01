@@ -16,6 +16,7 @@ func TestOperatorAuditEventsAreFilteredBySecretMounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if _, err := s.operatorDB.Exec(
 		"INSERT INTO accounts(username, password_hash, role, secret_mounts) VALUES ('scoped-operator', 'hash', 'operator', ?)",
 		mounts,
@@ -266,5 +267,53 @@ func TestOperatorAuditSettingIsVisibleOnlyWhenExtensionIsEnabled(t *testing.T) {
 	))
 	if update.Code != http.StatusBadRequest {
 		t.Fatalf("enable operator audit without extension = %d, want %d; body %s", update.Code, http.StatusBadRequest, update.Body.String())
+	}
+}
+
+func TestAuditIntegrityVerificationRequiresAdministrator(t *testing.T) {
+	s := newOperatorTestServer(t)
+	if _, err := s.operatorDB.Exec(
+		"INSERT INTO accounts(username, password_hash, role) VALUES ('audit-operator', 'hash', 'operator')",
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.storeSession("operator-session", sessionInfo{
+		username: "audit-operator", role: "operator", expiresAt: time.Now().Add(time.Hour), ttl: time.Hour,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	auditStore, err := openAnnualAuditStore(filepath.Join(t.TempDir(), "audit.db"), auditTestPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer auditStore.Close()
+	s.auditStore = auditStore
+	if err := auditStore.Record(
+		time.Now().UTC().Unix(), "integrity_test", "success", "admin", "127.0.0.1", "web", "audit", "",
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	adminRequest := httptest.NewRequest(http.MethodGet, "/v1/audit/verify", nil)
+	adminRequest.AddCookie(&http.Cookie{Name: "vault_session", Value: "admin-session"})
+	adminResponse := httptest.NewRecorder()
+	s.verifyAuditIntegrity(adminResponse, adminRequest)
+	if adminResponse.Code != http.StatusOK {
+		t.Fatalf("admin verification status = %d, body %s", adminResponse.Code, adminResponse.Body.String())
+	}
+	var result auditIntegrityResult
+	if err := json.Unmarshal(adminResponse.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if !result.Valid || result.RecordCount != 1 {
+		t.Fatalf("admin audit verification = %+v", result)
+	}
+
+	operatorRequest := httptest.NewRequest(http.MethodGet, "/v1/audit/verify", nil)
+	operatorRequest.AddCookie(&http.Cookie{Name: "vault_session", Value: "operator-session"})
+	operatorResponse := httptest.NewRecorder()
+	s.verifyAuditIntegrity(operatorResponse, operatorRequest)
+	if operatorResponse.Code != http.StatusForbidden {
+		t.Fatalf("operator verification status = %d, want 403", operatorResponse.Code)
 	}
 }

@@ -21,11 +21,12 @@ temporary certificates and databases, executes the server test modules, and
 cleans up afterward.
 
 The suite covers health checks, authentication, secrets, API behavior, and
-storage, including a database backup/restore round trip:
+storage, KV v2 compatibility, and a database backup/restore round trip:
 
 - `test_vault_server_health.py`
 - `test_vault_server_auth.py`
 - `test_vault_server_secrets.py`
+- `test_vault_server_kv_compatibility.py`
 - `test_vault_server_api.py`
 - `test_vault_server_storage.py`
 

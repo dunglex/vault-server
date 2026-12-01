@@ -7,6 +7,7 @@ TESTS = [
     "test_vault_server_health.py",
     "test_vault_server_auth.py",
     "test_vault_server_secrets.py",
+    "test_vault_server_kv_compatibility.py",
     "test_vault_server_api.py",
     "test_vault_server_storage.py",
 ]
