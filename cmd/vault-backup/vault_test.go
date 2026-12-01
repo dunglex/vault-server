@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"vault-server/vaultclient"
 )
 
 func newTestVaultClient(t *testing.T, handler http.Handler) *vaultClient {
@@ -18,11 +20,15 @@ func newTestVaultClient(t *testing.T, handler http.Handler) *vaultClient {
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 
-	address, err := url.Parse(server.URL)
+	client, err := vaultclient.New(vaultclient.Config{
+		Address:    server.URL,
+		HTTPClient: server.Client(),
+		MaxRetries: 1,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &vaultClient{address: address, httpClient: server.Client()}
+	return &vaultClient{client: client}
 }
 
 func TestFormatVaultErrorForLockedSetup(t *testing.T) {
@@ -158,7 +164,7 @@ func TestVaultClientUsesVaultJSONAPIHeadersAndPathPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client.token = "managed-token"
+	client.setToken("managed-token")
 	response, err := client.list("kv/metadata/app")
 	if err != nil {
 		t.Fatal(err)

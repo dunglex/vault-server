@@ -1,7 +1,6 @@
 package messageconsumer
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -10,8 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net/http"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -19,11 +16,12 @@ import (
 
 	"github.com/segmentio/kafka-go"
 	"github.com/segmentio/kafka-go/sasl/plain"
+
+	"vault-server/vaultclient"
 )
 
 const (
 	maxMessageBytes = 10 * 1024 * 1024
-	maxResponseBody = 1 * 1024 * 1024
 )
 
 type Config struct {
@@ -334,54 +332,22 @@ func validSinglePathSegment(value string) bool {
 }
 
 type vaultWriter struct {
-	address *url.URL
-	token   string
-	client  *http.Client
+	client *vaultclient.Client
 }
 
 func newVaultWriter(config Config) (*vaultWriter, error) {
-	address, err := url.Parse(strings.TrimRight(config.VaultURL, "/"))
+	client, err := vaultclient.New(vaultclient.Config{
+		Address:    config.VaultURL,
+		Token:      config.VaultToken,
+		Timeout:    30 * time.Second,
+		CACert:     config.VaultCA,
+		ClientCert: config.VaultClientCert,
+		ClientKey:  config.VaultClientKey,
+	})
 	if err != nil {
-		return nil, fmt.Errorf("parse Vault URL: %w", err)
+		return nil, err
 	}
-	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
-	if config.VaultCA != "" {
-		caPEM, err := os.ReadFile(config.VaultCA)
-		if err != nil {
-			return nil, fmt.Errorf("read Vault CA certificate: %w", err)
-		}
-		roots, err := x509.SystemCertPool()
-		if err != nil {
-			return nil, fmt.Errorf("load system certificate pool: %w", err)
-		}
-		if roots == nil {
-			return nil, errors.New("system certificate pool is unavailable")
-		}
-		if !roots.AppendCertsFromPEM(caPEM) {
-			return nil, errors.New("Vault CA certificate contains no valid certificates")
-		}
-		tlsConfig.RootCAs = roots
-	}
-	if config.VaultClientCert != "" {
-		certificate, err := tls.LoadX509KeyPair(config.VaultClientCert, config.VaultClientKey)
-		if err != nil {
-			return nil, fmt.Errorf("load Vault client certificate: %w", err)
-		}
-		tlsConfig.Certificates = []tls.Certificate{certificate}
-	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.TLSClientConfig = tlsConfig
-	return &vaultWriter{
-		address: address,
-		token:   config.VaultToken,
-		client: &http.Client{
-			Transport: transport,
-			Timeout:   30 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
-	}, nil
+	return &vaultWriter{client: client}, nil
 }
 
 func (v *vaultWriter) CloseIdleConnections() {
@@ -389,35 +355,14 @@ func (v *vaultWriter) CloseIdleConnections() {
 }
 
 func (v *vaultWriter) write(ctx context.Context, mount, prefix, name string, data map[string]any) error {
-	target := *v.address
-	secretPath := mount + "/data/"
+	secretPath := ""
 	if prefix != "" {
-		secretPath += prefix + "/"
+		secretPath = prefix + "/"
 	}
 	secretPath += name
-	target.Path = strings.TrimRight(target.Path, "/") + "/v1/" + secretPath
-	body, err := json.Marshal(map[string]any{"data": data})
-	if err != nil {
-		return fmt.Errorf("encode Vault secret data: %w", err)
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPut, target.String(), bytes.NewReader(body))
-	if err != nil {
-		return fmt.Errorf("create Vault request: %w", err)
-	}
-	request.Header.Set("Accept", "application/json")
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("X-Vault-Token", v.token)
-	request.Header.Set("X-Vault-Request", "true")
-	request.Header.Set("X-Vault-Backup-Protocol", "client-cert-v1")
-
-	response, err := v.client.Do(request)
+	_, err := v.client.KV(mount).Write(ctx, secretPath, data, nil)
 	if err != nil {
 		return fmt.Errorf("Vault request failed: %w", err)
-	}
-	defer response.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maxResponseBody))
-	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return fmt.Errorf("Vault returned HTTP %d", response.StatusCode)
 	}
 	return nil
 }

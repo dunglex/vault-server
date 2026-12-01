@@ -5,6 +5,7 @@ This repository contains these Go applications:
 - [`vault-backup`](cmd/vault-backup/README.md): exports Vault KV secrets to files and restores files into Vault.
 - [`vault-server`](cmd/vault-server/README.md): a SQLite-backed Vault-compatible server with HTTPS by default and an explicitly opt-in HTTP listener.
 - [`message-consumer`](cmd/message-consumer/README.md): consumes Kafka JSON records and writes them to Vault KV v2.
+- [`vaultclient`](vaultclient/README.md): reusable Go client for token-authenticated Vault KV and TLS/mTLS operations.
 
 ## Requirements
 

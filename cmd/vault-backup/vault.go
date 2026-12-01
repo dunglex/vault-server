@@ -215,23 +215,16 @@ func connectToVault(arguments Arguments) (*vaultClient, error) {
 		return nil, err
 	}
 	if arguments.Token != "" {
-		client.token = arguments.Token
+		client.setToken(arguments.Token)
 		return client, nil
 	}
 
 	// Authenticate with LDAP username/password
-	loginData := map[string]any{
-		"password": arguments.Pass,
-	}
-	loginPath := fmt.Sprintf("auth/ldap/login/%s", arguments.User)
-	secret, err := client.write(loginPath, loginData)
+	issuedToken, err := client.loginLDAP(arguments.User, arguments.Pass)
 	if err != nil {
 		return nil, fmt.Errorf("authenticate with LDAP: %s", formatVaultError(err))
 	}
-	if secret == nil || secret.Auth == nil || secret.Auth.ClientToken == "" {
-		return nil, errors.New("authenticate with LDAP: response did not contain a client token")
-	}
-	client.token = secret.Auth.ClientToken
+	client.setToken(issuedToken)
 	return client, nil
 }
 
