@@ -193,6 +193,10 @@ func main() {
 		}
 	}
 
+	if err := prepareUncleanDatabaseData(config); err != nil {
+		log.Fatal(err)
+	}
+
 	masterKey, err := loadOrCreateKey(config.DBPath+".key", config.DBPassword)
 	if err != nil {
 		log.Fatal(err)
@@ -2134,7 +2138,6 @@ func (s *server) listKVMetadata(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := rows.Err(); err != nil {
 		closeRows()
-		s.recordAuditEvent(r, "list", "failure", s.auditRequestActor(r, source), source, path, "storage_error")
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not list secret metadata"})
 		return
 	}

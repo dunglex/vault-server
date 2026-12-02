@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -712,6 +713,8 @@ func encryptKey(plaintext []byte, password string) (*encryptedKeyFile, error) {
 	}, nil
 }
 
+var errDatabaseKeyDecryption = errors.New("could not decrypt database key: wrong db password or corrupted key file")
+
 func decryptKeyFile(contents []byte, password string) ([]byte, error) {
 	var envelope encryptedKeyFile
 	if err := json.Unmarshal(contents, &envelope); err != nil {
@@ -738,12 +741,139 @@ func decryptKeyFile(contents []byte, password string) ([]byte, error) {
 	}
 	plaintext, err := aead.Open(nil, envelope.Nonce, envelope.Ciphertext, nil)
 	if err != nil {
-		return nil, fmt.Errorf("could not decrypt database key: wrong db password or corrupted key file")
+		return nil, errDatabaseKeyDecryption
 	}
 	if len(plaintext) != databaseKeyLength {
 		return nil, fmt.Errorf("invalid decrypted database key length: got %d bytes", len(plaintext))
 	}
 	return plaintext, nil
+}
+
+func prepareUncleanDatabaseData(config serverConfig) error {
+	keyPaths, err := existingDatabaseKeyPaths(config)
+	if err != nil {
+		return err
+	}
+	for _, path := range keyPaths {
+		contents, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("read database key %s: %w", path, err)
+		}
+		if len(contents) == 0 || contents[0] != '{' {
+			continue
+		}
+		if _, err := decryptKeyFile(contents, config.DBPassword); err != nil {
+			if !errors.Is(err, errDatabaseKeyDecryption) {
+				return err
+			}
+			if !config.WipeUncleanData {
+				return err
+			}
+			log.Printf("WARNING: database key decryption failed; --wipe-unclean-data enabled, removing unclean database data")
+			return wipeUncleanDatabaseData(config)
+		}
+	}
+	return nil
+}
+
+func existingDatabaseKeyPaths(config serverConfig) ([]string, error) {
+	basePaths := []string{
+		config.DBPath,
+		config.SecretsDBPath,
+		defaultOperatorDatabasePath(config.DBPath),
+		config.OperatorDBPath,
+		config.AuditDBPath,
+		config.LegacyAuditDBPath,
+	}
+	paths := make([]string, 0, len(basePaths))
+	seen := make(map[string]bool)
+	add := func(path string) {
+		if path != "" && !seen[path+".key"] {
+			seen[path+".key"] = true
+			paths = append(paths, path+".key")
+		}
+	}
+	for _, basePath := range basePaths {
+		add(basePath)
+	}
+	for _, basePath := range []string{config.AuditDBPath, config.LegacyAuditDBPath} {
+		annualPaths, err := annualDatabasePaths(basePath)
+		if err != nil {
+			return nil, err
+		}
+		for _, path := range annualPaths {
+			add(path)
+		}
+	}
+	existing := paths[:0]
+	for _, path := range paths {
+		if _, err := os.Lstat(path); err == nil {
+			existing = append(existing, path)
+		} else if !os.IsNotExist(err) {
+			return nil, fmt.Errorf("inspect database key %s: %w", path, err)
+		}
+	}
+	return existing, nil
+}
+
+func wipeUncleanDatabaseData(config serverConfig) error {
+	basePaths := []string{
+		config.DBPath,
+		config.SecretsDBPath,
+		defaultOperatorDatabasePath(config.DBPath),
+		config.OperatorDBPath,
+		config.AuditDBPath,
+		config.LegacyAuditDBPath,
+	}
+	seen := make(map[string]bool)
+	remove := func(path string) error {
+		if path == "" || seen[path] {
+			return nil
+		}
+		seen[path] = true
+		for _, suffix := range []string{"", ".key", "-wal", "-shm", "-journal", ".setup-key"} {
+			if err := os.Remove(path + suffix); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("remove unclean database file %s: %w", path+suffix, err)
+			}
+		}
+		return nil
+	}
+	for _, basePath := range []string{config.AuditDBPath, config.LegacyAuditDBPath} {
+		annualPaths, err := annualDatabasePaths(basePath)
+		if err != nil {
+			return err
+		}
+		basePaths = append(basePaths, annualPaths...)
+	}
+	for _, path := range basePaths {
+		if err := remove(path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func annualDatabasePaths(basePath string) ([]string, error) {
+	if basePath == "" {
+		return nil, nil
+	}
+	dir := filepath.Dir(basePath)
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list annual database directory %s: %w", dir, err)
+	}
+	prefix := strings.TrimSuffix(filepath.Base(basePath), filepath.Ext(basePath)) + "-"
+	extension := filepath.Ext(basePath)
+	var paths []string
+	for _, entry := range entries {
+		if !entry.IsDir() && isAnnualAuditName(entry.Name(), prefix, extension) {
+			paths = append(paths, filepath.Join(dir, entry.Name()))
+		}
+	}
+	return paths, nil
 }
 
 func writeEncryptedKeyFile(path string, key []byte, password string) error {

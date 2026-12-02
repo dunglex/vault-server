@@ -128,6 +128,27 @@ func TestLoadServerConfigReportsHelpRequest(t *testing.T) {
 	}
 }
 
+func TestLoadServerConfigEnablesWipeUncleanDataOnlyWhenRequested(t *testing.T) {
+	unsetServerConfigEnvironment(t)
+	t.Setenv("VAULT_SERVER_DB_PASSWORD", "valid-password")
+
+	withoutWipe, err := loadServerConfig([]string{"--env-file="})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withoutWipe.WipeUncleanData {
+		t.Fatal("wipe unclean data enabled without --wipe-unclean-data")
+	}
+
+	withWipe, err := loadServerConfig([]string{"--env-file=", "--wipe-unclean-data"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !withWipe.WipeUncleanData {
+		t.Fatal("--wipe-unclean-data was not enabled")
+	}
+}
+
 func TestLoadServerConfigDefaultsBackupBesideData(t *testing.T) {
 	unsetServerConfigEnvironment(t)
 	t.Setenv("VAULT_SERVER_DB_PASSWORD", "valid-password")

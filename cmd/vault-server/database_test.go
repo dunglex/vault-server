@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -869,6 +871,66 @@ func TestLegacy32ByteKeyIsRejected(t *testing.T) {
 	}
 	if _, err := loadOrCreateKey(path, "password"); err == nil {
 		t.Fatal("legacy 32-byte key was accepted")
+	}
+}
+
+func TestPrepareUncleanDatabaseDataWipesOnlyAfterDecryptionErrorAndOptIn(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "vault.db")
+	secretPath := filepath.Join(dir, "vault-secrets.db")
+	config := serverConfig{
+		DBPath:        dbPath,
+		SecretsDBPath: secretPath,
+		AuditDBPath:   filepath.Join(dir, "audit", "audit.db"),
+		DBPassword:    "wrong-password",
+	}
+	key, err := encryptKey(make([]byte, databaseKeyLength), "original-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents, err := json.Marshal(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dbPath+".key", contents, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dbPath, []byte("existing database"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secretPath, []byte("existing secrets"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := prepareUncleanDatabaseData(config); !errors.Is(err, errDatabaseKeyDecryption) {
+		t.Fatalf("prepare error = %v, want database key decryption error", err)
+	}
+	for _, path := range []string{dbPath, dbPath + ".key", secretPath} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("data removed without opt-in: %s: %v", path, err)
+		}
+	}
+
+	config.WipeUncleanData = true
+	if err := prepareUncleanDatabaseData(config); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{dbPath, dbPath + ".key", secretPath} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("unclean data remains after opt-in: %s: %v", path, err)
+		}
+	}
+
+	keepPath := filepath.Join(dir, "keep.db")
+	if err := os.WriteFile(keepPath, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	config = serverConfig{DBPath: keepPath, SecretsDBPath: filepath.Join(dir, "keep-secrets.db"), AuditDBPath: filepath.Join(dir, "audit", "audit.db"), DBPassword: "password", WipeUncleanData: true}
+	if err := prepareUncleanDatabaseData(config); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(keepPath); err != nil {
+		t.Fatalf("data removed without a key decryption failure: %v", err)
 	}
 }
 

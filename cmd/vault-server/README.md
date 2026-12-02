@@ -471,6 +471,8 @@ export VAULT_SERVER_DB_PASSWORD='use-a-long-random-password'
 
 New database keys are 128 random bytes and are stored in `<db>.key` using Argon2id plus AES-GCM. The key file is also restricted to mode `0600`. A wrong password is fatal at startup and the server exits. Legacy raw key files, including 32-byte keys, are not supported or migrated; back up the database, key file, and database password using separate secure channels.
 
+For disposable or reproducible environments, `--wipe-unclean-data` allows startup to delete the configured application, secrets, operator, and audit database files only when an existing protected key cannot be decrypted with the supplied password (for example, a wrong password or corrupted key file). The flag never wipes healthy data and should not be used when the database must be preserved. There is no environment-variable equivalent; the destructive argument must be supplied explicitly for each startup that requires cleanup.
+
 ## HTTP and HTTPS startup options
 
 The server starts only HTTPS by default. TLS certificate and key flags are optional, but must be provided together when used. If omitted, the server creates a self-signed bootstrap certificate in `<data-dir>/cert/server.crt` and `<data-dir>/cert/server.key`; the directory and files are restricted to modes `0700` and `0600`. On upgrade, the default pair is moved from beside the database. The optional domain-configuration phase of first-run setup collects the main and alias domains and replaces this certificate with one covering those names. An existing supplied certificate pair is never overwritten.
