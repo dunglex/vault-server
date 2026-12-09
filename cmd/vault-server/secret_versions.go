@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"sort"
 	"strconv"
 	"time"
@@ -37,10 +38,10 @@ type secretVersionSummary struct {
 }
 
 func (s *server) writeSecretVersion(path, encrypted, actor string, cas *int64) (int64, bool, error) {
-	return s.writeSecretVersionForRequest(nil, path, encrypted, actor, cas)
+	return s.writeSecretVersionForRequest(nil, path, encrypted, nil, actor, cas)
 }
 
-func (s *server) writeSecretVersionForRequest(r *http.Request, path, encrypted, actor string, cas *int64) (int64, bool, error) {
+func (s *server) writeSecretVersionForRequest(r *http.Request, path, encrypted string, plaintext []byte, actor string, cas *int64) (int64, bool, error) {
 	var tx *sql.Tx
 	err := measureDBOperation(r, func() error {
 		var err error
@@ -71,6 +72,33 @@ func (s *server) writeSecretVersionForRequest(r *http.Request, path, encrypted, 
 		current = 0
 	} else if cas != nil && *cas != current {
 		return 0, false, errSecretCASMismatch
+	}
+
+	if !created && wasVisible && plaintext != nil {
+		var storedCiphertext sql.NullString
+		_, err = measureDBQuery(r, func() (struct{}, error) {
+			return struct{}{}, tx.QueryRow(`
+				SELECT v.data
+				FROM secret_versions v
+				JOIN secrets s ON s.path = v.path AND s.current_version = v.version
+				WHERE v.path = ? AND v.deleted_at IS NULL AND v.destroyed_at IS NULL`, path).Scan(&storedCiphertext)
+		})
+		if err != nil {
+			return 0, false, err
+		}
+		if storedCiphertext.Valid {
+			storedPlaintext, decryptErr := s.decryptSecret(storedCiphertext.String)
+			if decryptErr != nil {
+				return 0, false, decryptErr
+			}
+			unchanged, compareErr := equivalentSecretJSON(storedPlaintext, plaintext)
+			if compareErr != nil {
+				return 0, false, compareErr
+			}
+			if unchanged {
+				return current, false, nil
+			}
+		}
 	}
 
 	next := current + 1
@@ -117,6 +145,17 @@ func (s *server) writeSecretVersionForRequest(r *http.Request, path, encrypted, 
 		return 0, false, err
 	}
 	return next, created, nil
+}
+
+func equivalentSecretJSON(left, right []byte) (bool, error) {
+	var leftValue, rightValue any
+	if err := json.Unmarshal(left, &leftValue); err != nil {
+		return false, err
+	}
+	if err := json.Unmarshal(right, &rightValue); err != nil {
+		return false, err
+	}
+	return reflect.DeepEqual(leftValue, rightValue), nil
 }
 
 func nullableString(value string) any {

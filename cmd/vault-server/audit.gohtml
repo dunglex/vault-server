@@ -23,7 +23,7 @@
       <div id="app-nav-links" class="app-nav-links">
         {{if .IsAdmin}}<a class="button button-outline" href="/mounts.html">Engines</a>{{end}}
         <a class="button button-outline" href="/secrets.html">Secrets</a>
-        <a class="button button-outline" href="/tokens.html">API</a>
+        {{if .IsAdmin}}<a class="button button-outline" href="/tokens.html">API</a>{{end}}
         {{if or .IsAdmin .AllowOperatorAudit}}<a class="button" aria-current="page" href="/audits.html">Audit</a>{{end}}
         {{if and .IsAdmin .HasOperators}}<a class="button button-outline" href="/operators.html">Operators</a>{{end}}
         {{if and .IsAdmin .HasBackup}}<a class="button button-outline" href="/backup.html">Backup</a>{{end}}
@@ -45,7 +45,7 @@
         <label>Source<select id="source"><option value="">All</option><option>web</option><option>api</option></select></label>
         <label>From<input id="from" type="date"></label>
         <label>To<input id="to" type="date"></label>
-        <button id="filter">Filter</button>
+        <button id="filter" class="button">Filter</button>
       </div>
     </details>
     <div class="table-wrap">
@@ -54,7 +54,7 @@
         <tbody id="events"></tbody>
       </table>
     </div>
-    <div class="pager"><span id="summary"></span><div class="row-actions"><button id="previous" class="button-outline">Previous</button><button id="next" class="button-outline">Next</button></div></div>
+    <div class="pager"><span id="summary"></span><div class="row-actions"><button id="previous" class="button-outline" disabled>Previous</button><button id="next" class="button-outline">Next</button></div></div>
     <dialog id="auditDetailDialog" class="admin-dialog" aria-labelledby="auditDetailTitle">
       <div class="admin-dialog-heading">
         <h2 id="auditDetailTitle">Audit event detail</h2>

@@ -21,7 +21,7 @@
       <div id="app-nav-links" class="app-nav-links">
         {{if .IsAdmin}}<a class="button button-outline" href="/mounts.html">Engines</a>{{end}}
         <a class="button button-outline" href="/secrets.html">Secrets</a>
-        <a class="button button-outline" href="/tokens.html">API</a>
+        {{if .IsAdmin}}<a class="button button-outline" href="/tokens.html">API</a>{{end}}
         <a class="button button-outline" href="/audits.html">Audit</a>
         {{if and .IsAdmin .HasOperators}}<a class="button" aria-current="page" href="/operators.html">Operators</a>{{end}}
         {{if and .IsAdmin .HasBackup}}<a class="button button-outline" href="/backup.html">Backup</a>{{end}}
@@ -52,7 +52,7 @@
       <label for="operatorMounts">Allowed engines</label>
       <select id="operatorMounts" name="mounts" multiple required size="5"></select>
       <p class="muted">Each selected engine grants access to all its secret paths.</p>
-      <div class="row-actions admin-dialog-actions">
+      <div class="row-actions admin-dialog-actions operator-dialog-submit">
         <button id="createOperator" type="submit">Create operator</button>
       </div>
       <section id="generatedPasswordPanel" class="credential-panel" hidden>
@@ -60,11 +60,14 @@
         <p>This password is shown only once. The operator must change it when they first sign in.</p>
         <label for="generatedOperatorPassword">Temporary password</label>
         <input id="generatedOperatorPassword" type="text" readonly autocomplete="off">
-        <div class="row-actions admin-dialog-actions">SAP 
+        <div class="row-actions admin-dialog-actions">
           <button id="copyOperatorPassword" type="button">Copy password</button>
         </div>
         <p id="operatorPasswordCopyStatus" role="status" class="muted">Copy the password or select it to copy manually.</p>
         <label><input id="acknowledgeOperatorPassword" type="checkbox"> I have copied or recorded this password.</label>
+        <div class="row-actions admin-dialog-actions">
+          <button id="finishCreateOperator" type="button" hidden>Done</button>
+        </div>
       </section>
     </form>
   </dialog>
@@ -95,6 +98,9 @@
     </div>
     <p id="resetOperatorPasswordCopyStatus" role="status" class="muted">Copy the password or select it to copy manually.</p>
     <label><input id="acknowledgeResetOperatorPassword" type="checkbox"> I have copied or recorded this password.</label>
+    <div class="row-actions admin-dialog-actions">
+      <button id="finishResetOperatorPassword" type="button" disabled>Done</button>
+    </div>
   </dialog>
 </main>
 <script src="/sweetalert2.js"></script>
@@ -296,6 +302,8 @@ document.getElementById('operatorForm').addEventListener('submit', async event =
     button.hidden = true;
     document.getElementById('generatedOperatorPassword').value = result.initial_password;
     document.getElementById('generatedPasswordPanel').hidden = false;
+    document.getElementById('finishCreateOperator').hidden = false;
+    document.getElementById('finishCreateOperator').disabled = true;
     await loadOperators();
   } catch (error) {
     dialogError.textContent = error.message;
@@ -324,6 +332,10 @@ document.getElementById('copyOperatorPassword').addEventListener('click', async 
 });
 document.getElementById('acknowledgeOperatorPassword').addEventListener('change', event => {
   document.getElementById('closeCreateOperator').disabled = !event.target.checked;
+  document.getElementById('finishCreateOperator').disabled = !event.target.checked;
+});
+document.getElementById('finishCreateOperator').addEventListener('click', () => {
+  if (document.getElementById('acknowledgeOperatorPassword').checked) createDialog.close();
 });
 document.getElementById('closeCreateOperator').addEventListener('click', () => {
   if (!passwordAcknowledgementRequired || document.getElementById('acknowledgeOperatorPassword').checked) {
@@ -341,6 +353,8 @@ createDialog.addEventListener('close', () => {
   document.getElementById('createOperator').hidden = false;
   document.getElementById('generatedPasswordPanel').hidden = true;
   document.getElementById('generatedOperatorPassword').value = '';
+  document.getElementById('finishCreateOperator').hidden = true;
+  document.getElementById('finishCreateOperator').disabled = true;
   document.getElementById('closeCreateOperator').disabled = false;
   passwordAcknowledgementRequired = false;
   document.getElementById('operatorDialogError').textContent = '';
@@ -360,6 +374,10 @@ document.getElementById('copyResetOperatorPassword').addEventListener('click', a
 });
 document.getElementById('acknowledgeResetOperatorPassword').addEventListener('change', event => {
   document.getElementById('closeResetOperatorPassword').disabled = !event.target.checked;
+  document.getElementById('finishResetOperatorPassword').disabled = !event.target.checked;
+});
+document.getElementById('finishResetOperatorPassword').addEventListener('click', () => {
+  if (document.getElementById('acknowledgeResetOperatorPassword').checked) resetPasswordDialog.close();
 });
 document.getElementById('closeResetOperatorPassword').addEventListener('click', () => {
   if (document.getElementById('acknowledgeResetOperatorPassword').checked) {
@@ -376,6 +394,7 @@ resetPasswordDialog.addEventListener('close', () => {
   document.getElementById('resetOperatorPasswordValue').value = '';
   document.getElementById('acknowledgeResetOperatorPassword').checked = false;
   document.getElementById('closeResetOperatorPassword').disabled = true;
+  document.getElementById('finishResetOperatorPassword').disabled = true;
   document.getElementById('resetOperatorPasswordTitle').textContent = 'Temporary operator password';
   document.getElementById('resetOperatorPasswordCopyStatus').textContent =
     'Copy the password or select it to copy manually.';

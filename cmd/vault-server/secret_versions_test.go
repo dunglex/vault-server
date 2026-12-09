@@ -93,6 +93,43 @@ func TestInitializeSecretsDatabaseMigratesLegacyValuesToVersionOne(t *testing.T)
 	}
 }
 
+func TestWriteSecretVersionSkipsEquivalentJSON(t *testing.T) {
+	s := newOperatorTestServer(t)
+	aead, err := newDatabaseAEAD(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.secretsAEAD = aead
+
+	firstPlaintext := []byte(`{"b":2,"a":1}`)
+	firstCiphertext, err := s.encryptSecret(firstPlaintext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, created, err := s.writeSecretVersionForRequest(nil, "kv/app/unchanged", firstCiphertext, firstPlaintext, "admin", nil)
+	if err != nil || version != 1 || !created {
+		t.Fatalf("first write = version %d, created %v, error %v", version, created, err)
+	}
+
+	equivalentPlaintext := []byte(`{ "a": 1, "b": 2 }`)
+	equivalentCiphertext, err := s.encryptSecret(equivalentPlaintext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, created, err = s.writeSecretVersionForRequest(nil, "kv/app/unchanged", equivalentCiphertext, equivalentPlaintext, "admin", nil)
+	if err != nil || version != 1 || created {
+		t.Fatalf("equivalent write = version %d, created %v, error %v", version, created, err)
+	}
+
+	currentVersion, _, _, summaries, err := s.secretVersionSummaries("kv/app/unchanged")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if currentVersion != 1 || len(summaries) != 1 {
+		t.Fatalf("equivalent save created version: current=%d summaries=%d", currentVersion, len(summaries))
+	}
+}
+
 func TestSecretVersionsCASDeleteRestoreAndDestroy(t *testing.T) {
 	s := newOperatorTestServer(t)
 	aead, err := newDatabaseAEAD(make([]byte, 32))

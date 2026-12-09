@@ -2011,7 +2011,7 @@ func (s *server) putKVSecret(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not store secret"})
 		return
 	}
-	version, created, err := s.writeSecretVersionForRequest(r, path, encrypted, s.auditRequestActor(r, source), req.Options.CAS)
+	version, created, err := s.writeSecretVersionForRequest(r, path, encrypted, plaintext, s.auditRequestActor(r, source), req.Options.CAS)
 	if err != nil {
 		if errors.Is(err, errSecretCASMismatch) {
 			detail := "cas_mismatch"
@@ -2032,8 +2032,13 @@ func (s *server) putKVSecret(w http.ResponseWriter, r *http.Request) {
 	if created {
 		action = "create"
 	}
-	s.recordAuditEvent(r, action, "success", s.auditRequestActor(r, source), source, path, auditVersionDetail("", version))
-	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"version": version}})
+	unchanged := !created && version == currentVersion
+	detail := auditVersionDetail("", version)
+	if unchanged {
+		detail = "unchanged;" + detail
+	}
+	s.recordAuditEvent(r, action, "success", s.auditRequestActor(r, source), source, path, detail)
+	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"version": version}, "unchanged": unchanged})
 }
 
 func (s *server) deleteKVSecret(w http.ResponseWriter, r *http.Request) {
@@ -2290,7 +2295,7 @@ func (s *server) putSecret(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not store secret"})
 		return
 	}
-	version, created, err := s.writeSecretVersion(path, encrypted, s.auditRequestActor(r, source), req.Options.CAS)
+	version, created, err := s.writeSecretVersionForRequest(r, path, encrypted, plaintext, s.auditRequestActor(r, source), req.Options.CAS)
 	if err != nil {
 		if errors.Is(err, errSecretCASMismatch) {
 			detail := "cas_mismatch"
@@ -2310,8 +2315,13 @@ func (s *server) putSecret(w http.ResponseWriter, r *http.Request) {
 	if created {
 		action = "create"
 	}
-	s.recordAuditEvent(r, action, "success", s.auditRequestActor(r, source), source, path, auditVersionDetail("", version))
-	writeJSON(w, http.StatusOK, map[string]any{"path": path, "version": version})
+	unchanged := !created && version == currentVersion
+	detail := auditVersionDetail("", version)
+	if unchanged {
+		detail = "unchanged;" + detail
+	}
+	s.recordAuditEvent(r, action, "success", s.auditRequestActor(r, source), source, path, detail)
+	writeJSON(w, http.StatusOK, map[string]any{"path": path, "version": version, "unchanged": unchanged})
 }
 
 func (s *server) deleteSecret(w http.ResponseWriter, r *http.Request) {

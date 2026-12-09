@@ -17,6 +17,7 @@ func TestRenderPageIncludesAvailableAdminNavigation(t *testing.T) {
 		`href="/operators.html"`,
 		`href="/backup.html"`,
 		`href="/security.html"`,
+		`href="/tokens.html"`,
 	} {
 		if !strings.Contains(page.String(), marker) {
 			t.Errorf("backup page missing %q", marker)

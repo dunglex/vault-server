@@ -18,10 +18,15 @@ func TestRenderPageIncludesOperatorManagementControls(t *testing.T) {
 	for _, marker := range []string{
 		`id="operatorForm"`,
 		`id="operatorMounts"`,
+		`id="createOperator"`,
+		`id="finishCreateOperator"`,
+		`class="admin-dialog-heading"`,
+		`id="closeCreateOperator"`,
 		"/v1/operators",
 		`href="/operators.html"`,
 		`href="/mounts.html"`,
 		`href="/security.html"`,
+		`href="/tokens.html"`,
 	} {
 		if !strings.Contains(page.String(), marker) {
 			t.Errorf("operator page missing %q", marker)

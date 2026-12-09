@@ -81,7 +81,7 @@
       <div id="app-nav-links" class="app-nav-links">
         {{if .IsAdmin}}<a class="button button-outline" href="/mounts.html">Engines</a>{{end}}
         <a class="button button-outline" href="/secrets.html">Secrets</a>
-        <a class="button button-outline" href="/tokens.html">API</a>
+        {{if .IsAdmin}}<a class="button button-outline" href="/tokens.html">API</a>{{end}}
         {{if or .IsAdmin .AllowOperatorAudit}}<a class="button button-outline" href="/audits.html">Audit</a>{{end}}
         {{if and .IsAdmin .HasOperators}}<a class="button button-outline" href="/operators.html">Operators</a>{{end}}
         {{if and .IsAdmin .HasBackup}}<a class="button button-outline" href="/backup.html">Backup</a>{{end}}
@@ -193,6 +193,11 @@
     <button id="openPasswordDialog" type="button">Change password</button>
     <p id="passwordStatus" role="status" class="muted"></p>
   </section>
+  {{if not .IsAdmin}}<section class="panel">
+    <h2 class="section-label">Account actions</h2>
+    <p>Manage API tokens available to this account.</p>
+    <a class="button" href="/tokens.html">Manage API tokens</a>
+  </section>{{end}}
   <dialog id="passwordDialog" class="admin-dialog" aria-labelledby="passwordDialogTitle">
     <div class="admin-dialog-heading">
       <h2 id="passwordDialogTitle">Change password</h2>
@@ -324,6 +329,10 @@ function renderTimezoneOptions(query = '') {
       option.append(country);
     }
     option.addEventListener('click', () => selectTimezone(zone));
+    option.addEventListener('pointerdown', event => {
+      event.preventDefault();
+      selectTimezone(zone);
+    });
     timezoneOptions.append(option);
   }
   if (activeTimezoneIndex >= 0) {
@@ -343,6 +352,7 @@ function selectTimezone(zone) {
   selectedTimezoneId = zone.id;
   accountTimezone.value = zone.label;
   errorBox.textContent = '';
+  document.getElementById('timezoneStatus').textContent = '';
   setTimezoneOptionsOpen(false);
 }
 function activateTimezoneOption(index) {
@@ -362,6 +372,8 @@ accountTimezone.addEventListener('focus', () => {
 });
 accountTimezone.addEventListener('input', () => {
   selectedTimezoneId = '';
+  errorBox.textContent = '';
+  document.getElementById('timezoneStatus').textContent = '';
   renderTimezoneOptions(accountTimezone.value);
 });
 accountTimezone.addEventListener('blur', () => window.setTimeout(() => setTimezoneOptionsOpen(false), 100));

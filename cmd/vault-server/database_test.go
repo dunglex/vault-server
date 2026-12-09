@@ -255,6 +255,7 @@ func TestAppAndSecretsAEADKeysAreIndependent(t *testing.T) {
 
 func TestAuthenticatedPagesShareAccountSecurityNavigation(t *testing.T) {
 	pages := []string{
+		"mounts.gohtml",
 		"secret.gohtml",
 		"secrets.gohtml",
 		"token.gohtml",
@@ -278,6 +279,44 @@ func TestAuthenticatedPagesShareAccountSecurityNavigation(t *testing.T) {
 			if !strings.Contains(html, `href="/security.html"`) {
 				t.Errorf("%s is missing the Security link", name)
 			}
+			navStart := strings.Index(html, "<nav")
+			if navStart < 0 {
+				t.Fatalf("%s navigation is missing", name)
+			}
+			navEnd := strings.Index(html[navStart:], "</nav>")
+			if navEnd < 0 {
+				t.Fatalf("%s navigation is missing", name)
+			}
+			navigation := html[navStart : navStart+navEnd]
+			if !strings.Contains(navigation, `href="/tokens.html"`) {
+				t.Errorf("%s is missing the API token link in navigation", name)
+			}
+			for _, isAdmin := range []bool{true, false} {
+				var output bytes.Buffer
+				if err := pageTemplate.ExecuteTemplate(&output, name, map[string]bool{"IsAdmin": isAdmin}); err != nil {
+					t.Fatal(err)
+				}
+				rendered := output.String()
+				renderedNavStart := strings.Index(rendered, "<nav")
+				if renderedNavStart < 0 {
+					t.Fatalf("%s rendered navigation is missing when IsAdmin is %t", name, isAdmin)
+				}
+				renderedNavEnd := strings.Index(rendered[renderedNavStart:], "</nav>")
+				if renderedNavEnd < 0 {
+					t.Fatalf("%s rendered navigation is missing when IsAdmin is %t", name, isAdmin)
+				}
+				renderedNavigation := rendered[renderedNavStart : renderedNavStart+renderedNavEnd]
+				hasTokenNavigation := strings.Contains(renderedNavigation, `href="/tokens.html"`)
+				if hasTokenNavigation != isAdmin {
+					t.Errorf("%s API token navigation presence = %t, want %t", name, hasTokenNavigation, isAdmin)
+				}
+				if name == "account.gohtml" {
+					hasTokenAction := strings.Contains(rendered, `class="button" href="/tokens.html">Manage API tokens</a>`)
+					if hasTokenAction == isAdmin {
+						t.Errorf("Account Manage API tokens action presence = %t, want %t", hasTokenAction, !isAdmin)
+					}
+				}
+			}
 			hasLogout := strings.Contains(html, `id="logout"`)
 			if wantLogout := name == "account.gohtml"; hasLogout != wantLogout {
 				t.Errorf("%s Logout presence = %t, want %t", name, hasLogout, wantLogout)
@@ -289,16 +328,14 @@ func TestAuthenticatedPagesShareAccountSecurityNavigation(t *testing.T) {
 				if !strings.Contains(html, "window.vaultConfirm('Are you sure you want to log out?'") {
 					t.Error("Logout does not confirm before signing out")
 				}
-				navStart := strings.Index(html, "<nav")
-				if navStart < 0 {
-					t.Fatal("account navigation is missing")
-				}
-				navEnd := strings.Index(html[navStart:], "</nav>")
-				if navEnd < 0 {
-					t.Fatal("account navigation is missing")
-				}
-				if strings.Contains(html[navStart:navStart+navEnd], `id="logout"`) {
+				if strings.Contains(navigation, `id="logout"`) {
 					t.Error("Logout button is still in the top navigation")
+				}
+				if !strings.Contains(html, `class="button" href="/tokens.html">Manage API tokens</a>`) {
+					t.Error("Account is missing the Manage API tokens action")
+				}
+				if !strings.Contains(html, `{{if not .IsAdmin}}`) {
+					t.Error("Account actions are not restricted to operators")
 				}
 			}
 		})
@@ -369,8 +406,8 @@ func TestPageTemplatesRenderStandalonePages(t *testing.T) {
 		{"setup.gohtml", []string{"<title>Initial setup - Vault Server</title>", `id="phase1"`, `id="phase2"`, `id="phase3"`, `id="phase4"`, `id="phase5"`, `id="setupKeyForm"`, `id="skipDomains"`, `id="extensionsForm"`, `id="enableOperators"`, `id="enableBackup"`, `id="skipExtensions"`, `id="loginLink"`, `name="password_confirmation"`, `name="main_domain"`, `name="alias_domains"`, `name="certificate_mode"`, `value="acme"`, "/v1/setup/validate-key", "/v1/setup/domains", "/v1/setup", "location.assign(result.redirect_url)"}},
 		{"login.gohtml", []string{`id="loginForm"`, `id="totpChallenge"`, `id="loginSpinner"`, `id="loginButtonLabel"`, "Signing in...", "Failed sign-in attempts are recorded with your IP address.", "Repeated failed attempts may result in this IP being blocked from signing in.", "/v1/auth/login"}},
 		{"secret.gohtml", []string{`id="paths"`, `id="secretPath"`, "secret-editor-layout", `class="secret-editor-heading"`, `id="secretBreadcrumb"`, `id="secretBreadcrumbItems"`, `id="versionControls"`, `id="versionSelect"`, `id="secretTabs"`, `id="secretTab"`, `id="metadataTab"`, `id="pathsTab"`, `id="historyTab"`, `id="secretPanel"`, `id="secretMetadataPanel"`, `id="delete" class="danger" hidden`, "document.getElementById('delete').hidden = true", "document.getElementById('delete').hidden = false", "role=\"tablist\"", "renderSecretMetadata", "selectSecretTab", "secretMountSelect.disabled = true", "secretPathInput.readOnly = true", `id="secretVersionHistory"`, `id="secretVersionHistoryRows"`, "Version history", "Created At", "secret-version-link", "versionIsUnreadable", "renderVersionHistory", "updateVersionHistorySelection", `id="secretAccessDetails"`, "Data API path", "Metadata API path", `id="secretCLIPath"`, `id="secretAPIPath"`, `id="secretMetadataAPIPath"`, `id="secretCLICommand"`, `id="secretAPICurlCommand"`, "renderSecretAccessDetails", "(current)", "loadSecretVersion", "window.vaultNotify.error", "window.vaultNotify.info", "window.vaultNotify.success", "window.vaultTimezone", "renderBreadcrumb", `id="convert-format"`, `id="convert-case"`, "parseDotenv", "validateEditorData", "Duplicate dotenv key", ".slice(0, 10)", "location.assign('/secrets.html?mount='"}},
-		{"secrets.gohtml", []string{`class="panel secret-browser-panel"`, `id="secret-summary"`, `id="secret-list"`, `id="secret-groups"`, `id="secret-search"`, `class="secret-search-icon"`, `id="clear-secret-search"`, "Search secret path", "secret-list-link", "secret-empty-state", "/v1/secrets-browser", "all:'true'", "params.set('group', selectedGroup)", "params.set('q', searchQuery)"}},
-		{"token.gohtml", []string{`id="tokens"`, `id="openCreateToken"`, `id="createTokenDialog"`, `id="createToken"`, `id="closeCreateToken"`, `id="finishCreateToken"`, `id="tokenMounts"`, `<select id="tokenLifetimeDays" name="expires_in_days" required>`, `<option value="30" selected>30 days</option>`, `<option value="60">60 days</option>`, `<option value="90">90 days</option>`, `<option value="180">180 days</option>`, `<option value="365">365 days</option>`, `id="editTokenMounts"`, `id="tokenCopyPanel"`, `id="copyToken"`, "downloadClientCert", "downloadClientKey", "const active = state === 'active';", "if (active)", "token-actions", "Sample vault-backup command", `id="sampleCommand"`, "window.vaultConfirm", "addEventListener('beforeunload'", "async function refreshTokens()"}},
+		{"secrets.gohtml", []string{`class="panel secret-browser-panel"`, `id="openCreateSecret"`, `id="createSecretDialog"`, `id="createSecretForm"`, `id="createSecretMount"`, `id="createSecretPath"`, `id="createSecretData"`, `options:{cas:0}`, `id="secret-summary"`, `id="secret-list"`, `id="secret-groups"`, `id="secret-search"`, `class="secret-search-icon"`, `id="clear-secret-search"`, "Search secret path", "secret-list-link", "secret-empty-state", "/v1/secrets-browser", "all:'true'", "params.set('group', selectedGroup)", "params.set('q', searchQuery)"}},
+		{"token.gohtml", []string{`id="tokens"`, `className = 'token-empty-state'`, "No API tokens yet", "Add your first token", `id="openCreateToken"`, `id="createTokenDialog"`, `id="createToken"`, `id="closeCreateToken"`, `id="finishCreateToken"`, `id="tokenMounts"`, `<select id="tokenLifetimeDays" name="expires_in_days" required>`, `<option value="30" selected>30 days</option>`, `<option value="60">60 days</option>`, `<option value="90">90 days</option>`, `<option value="180">180 days</option>`, `<option value="365">365 days</option>`, `id="editTokenMounts"`, `id="tokenCopyPanel"`, `id="copyToken"`, "downloadClientCert", "downloadClientKey", "const active = state === 'active';", "if (active)", "token-actions", "Sample vault-backup command", `id="sampleCommand"`, "window.vaultConfirm", "addEventListener('beforeunload'", "async function refreshTokens()"}},
 		{"security.gohtml", []string{`id="settingsForm"`, `id="extensionsForm"`, `id="saveExtensions"`, `Enable app extensions permanently`, `id="enableOperatorsExtension"`, `id="enableBackupExtension"`, `id="enforceMTLS"`, `id="autoBlockLoginBruteforceIP"`, `id="fileLogging"`, `id="viewBlockedIPs"`, `id="blockedIPsDialog"`}},
 		{"account.gohtml", []string{`id="totpSetupPanel"`, `id="openTOTPSetup"`, `>Setup 2FA</button>`, `<dialog id="totpSetupDialog"`, `id="closeTOTPSetup"`, `id="setupTOTP"`, `id="totpQRCode"`, `id="enableForm"`, `id="totpEnabledPanel"`, `id="openRecoveryCodesDialog"`, `<dialog id="recoveryCodesDialog"`, `id="regenerateRecoveryCodesForm"`, `<dialog id="disableTOTPDialog"`, `id="openDisableTOTPDialog"`, `id="timezoneForm"`, `id="accountTimezone"`, "/v1/account/timezone", `<dialog id="passwordDialog"`, `id="passwordForm"`, `id="currentPassword"`, `id="newPassword"`, `id="repeatNewPassword"`, "/v1/account/totp/recovery-codes", "/v1/account/password", "/qrcode.js", "/v1/account/totp"}},
 		{"audit.gohtml", []string{`id="events"`, `id="auditDetailDialog"`, `id="auditDetailResource"`, `id="auditDetailText"`, `id="auditDetailTokenName"`, `href="/audits.html"`, "/v1/audit", "create_token", "update_token_mounts", "update_operator_mounts", "revoke_token", "issue_certificate", "rotate_certificate", "update_settings", "block_login_ip", "unblock_login_ip", "server_backup", ">started</option>", "async function refresh()", "openAuditDetail(event)", "row.className = 'audit-event-row'"}},

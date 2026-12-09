@@ -21,7 +21,7 @@
      <div id="app-nav-links" class="app-nav-links">
         {{if .IsAdmin}}<a class="button button-outline" href="/mounts.html">Engines</a>{{end}}
         <a class="button button-outline" href="/secrets.html">Secrets</a>
-        <a class="button button-outline" href="/tokens.html">API</a>
+        {{if .IsAdmin}}<a class="button button-outline" href="/tokens.html">API</a>{{end}}
         <a class="button button-outline" href="/audits.html">Audit</a>
         {{if and .IsAdmin .HasOperators}}<a class="button button-outline" href="/operators.html">Operators</a>{{end}}
         {{if and .IsAdmin .HasBackup}}<a class="button" aria-current="page" href="/backup.html">Backup</a>{{end}}
@@ -113,7 +113,9 @@
   </div>
   <div id="restoreError" class="notice" role="alert"></div>
   <p>Restoring replaces server data and pauses the service for the operation. Only restore a backup you created or trust.</p>
-  <button id="confirmRestoreBackup" type="button">Restore this backup</button>
+  <div class="row-actions admin-dialog-actions">
+    <button id="confirmRestoreBackup" type="button">Restore this backup</button>
+  </div>
 </dialog>
 <script src="/sweetalert2.js"></script>
 <script src="/confirmations.js"></script>
