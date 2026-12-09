@@ -64,6 +64,61 @@ func TestMountsPageCreatesEnginesInDialog(t *testing.T) {
 	}
 }
 
+func TestEngineManagementIsAdminOnly(t *testing.T) {
+	s := newOperatorTestServer(t)
+	if _, err := s.operatorDB.Exec(
+		"INSERT INTO accounts(username, password_hash, role, secret_mounts) VALUES ('engine-operator', 'hash', 'operator', ?)",
+		mustEncodeMounts(t, "kv"),
+	); err != nil {
+		t.Fatal(err)
+	}
+	operatorSession := sessionInfo{
+		username: "engine-operator",
+		role:     "operator",
+		ttl:      time.Hour,
+	}
+	if err := s.storeSession("operator-session", operatorSession); err != nil {
+		t.Fatal(err)
+	}
+
+	operatorRequest := func(method, path, body string) *http.Request {
+		return operatorRequestWithSession(method, path, body, "operator-session", true)
+	}
+
+	page := httptest.NewRecorder()
+	s.serveMounts(page, operatorRequest(http.MethodGet, "/mounts.html", ""))
+	if page.Code != http.StatusForbidden {
+		t.Fatalf("operator engine page status = %d, want %d", page.Code, http.StatusForbidden)
+	}
+
+	for _, test := range []struct {
+		name   string
+		method string
+		path   string
+		body   string
+		handle http.HandlerFunc
+	}{
+		{"list managed engines", http.MethodGet, "/v1/mounts/managed", "", s.listManagedMounts},
+		{"create engine", http.MethodPost, "/v1/mounts", `{"name":"apps"}`, s.createMount},
+		{"delete engine", http.MethodDelete, "/v1/mounts", `{"name":"kv"}`, s.softDeleteMount},
+		{"restore engine", http.MethodPut, "/v1/mounts/restore", `{"name":"kv"}`, s.restoreMount},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			test.handle(response, operatorRequest(test.method, test.path, test.body))
+			if response.Code != http.StatusForbidden {
+				t.Fatalf("operator status = %d, want %d; body %s", response.Code, http.StatusForbidden, response.Body.String())
+			}
+		})
+	}
+
+	available := httptest.NewRecorder()
+	s.listMounts(available, operatorRequest(http.MethodGet, "/v1/mounts", ""))
+	if available.Code != http.StatusOK || !strings.Contains(available.Body.String(), `"kv"`) {
+		t.Fatalf("operator scoped engine discovery = %d, body %s", available.Code, available.Body.String())
+	}
+}
+
 func TestManagedMountsCountVisibleSecretsByExactEngine(t *testing.T) {
 	s := newOperatorTestServer(t)
 	addActiveMount(t, s, "apps/cma")

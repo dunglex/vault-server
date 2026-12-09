@@ -2459,6 +2459,11 @@ func (s *server) browseSecrets(w http.ResponseWriter, r *http.Request) {
 		denySecretScope(w)
 		return
 	}
+	search := r.URL.Query().Get("q")
+	if len(search) > 256 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "search query must not exceed 256 characters"})
+		return
+	}
 	rows, err := s.visibleSecretPaths(access, mount)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not list secrets"})
@@ -2529,6 +2534,16 @@ func (s *server) browseSecrets(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if search != "" {
+		needle := strings.ToLower(search)
+		filtered := make([]string, 0, len(paths))
+		for _, path := range paths {
+			if strings.Contains(strings.ToLower(path), needle) {
+				filtered = append(filtered, path)
+			}
+		}
+		paths = filtered
+	}
 	total := len(paths)
 	if offset > total {
 		offset = total
@@ -2547,6 +2562,7 @@ func (s *server) browseSecrets(w http.ResponseWriter, r *http.Request) {
 		"total":  total,
 		"limit":  limit,
 		"offset": offset,
+		"q":      search,
 	})
 }
 

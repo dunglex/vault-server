@@ -369,7 +369,7 @@ func TestPageTemplatesRenderStandalonePages(t *testing.T) {
 		{"setup.gohtml", []string{"<title>Initial setup - Vault Server</title>", `id="phase1"`, `id="phase2"`, `id="phase3"`, `id="phase4"`, `id="phase5"`, `id="setupKeyForm"`, `id="skipDomains"`, `id="extensionsForm"`, `id="enableOperators"`, `id="enableBackup"`, `id="skipExtensions"`, `id="loginLink"`, `name="password_confirmation"`, `name="main_domain"`, `name="alias_domains"`, `name="certificate_mode"`, `value="acme"`, "/v1/setup/validate-key", "/v1/setup/domains", "/v1/setup", "location.assign(result.redirect_url)"}},
 		{"login.gohtml", []string{`id="loginForm"`, `id="totpChallenge"`, `id="loginSpinner"`, `id="loginButtonLabel"`, "Signing in...", "Failed sign-in attempts are recorded with your IP address.", "Repeated failed attempts may result in this IP being blocked from signing in.", "/v1/auth/login"}},
 		{"secret.gohtml", []string{`id="paths"`, `id="secretPath"`, "secret-editor-layout", `class="secret-editor-heading"`, `id="secretBreadcrumb"`, `id="secretBreadcrumbItems"`, `id="versionControls"`, `id="versionSelect"`, `id="secretTabs"`, `id="secretTab"`, `id="metadataTab"`, `id="pathsTab"`, `id="historyTab"`, `id="secretPanel"`, `id="secretMetadataPanel"`, `id="delete" class="danger" hidden`, "document.getElementById('delete').hidden = true", "document.getElementById('delete').hidden = false", "role=\"tablist\"", "renderSecretMetadata", "selectSecretTab", "secretMountSelect.disabled = true", "secretPathInput.readOnly = true", `id="secretVersionHistory"`, `id="secretVersionHistoryRows"`, "Version history", "Created At", "secret-version-link", "versionIsUnreadable", "renderVersionHistory", "updateVersionHistorySelection", `id="secretAccessDetails"`, "Data API path", "Metadata API path", `id="secretCLIPath"`, `id="secretAPIPath"`, `id="secretMetadataAPIPath"`, `id="secretCLICommand"`, `id="secretAPICurlCommand"`, "renderSecretAccessDetails", "(current)", "loadSecretVersion", "window.vaultNotify.error", "window.vaultNotify.info", "window.vaultNotify.success", "window.vaultTimezone", "renderBreadcrumb", `id="convert-format"`, `id="convert-case"`, "parseDotenv", "validateEditorData", "Duplicate dotenv key", ".slice(0, 10)", "location.assign('/secrets.html?mount='"}},
-		{"secrets.gohtml", []string{`id="secret-summary"`, `id="secret-list"`, `id="secret-groups"`, "Metadata group", "/v1/secrets-browser", "all:'true'", "params.set('group', selectedGroup)"}},
+		{"secrets.gohtml", []string{`class="panel secret-browser-panel"`, `id="secret-summary"`, `id="secret-list"`, `id="secret-groups"`, `id="secret-search"`, `class="secret-search-icon"`, `id="clear-secret-search"`, "Search secret path", "secret-list-link", "secret-empty-state", "/v1/secrets-browser", "all:'true'", "params.set('group', selectedGroup)", "params.set('q', searchQuery)"}},
 		{"token.gohtml", []string{`id="tokens"`, `id="openCreateToken"`, `id="createTokenDialog"`, `id="createToken"`, `id="closeCreateToken"`, `id="finishCreateToken"`, `id="tokenMounts"`, `<select id="tokenLifetimeDays" name="expires_in_days" required>`, `<option value="30" selected>30 days</option>`, `<option value="60">60 days</option>`, `<option value="90">90 days</option>`, `<option value="180">180 days</option>`, `<option value="365">365 days</option>`, `id="editTokenMounts"`, `id="tokenCopyPanel"`, `id="copyToken"`, "downloadClientCert", "downloadClientKey", "const active = state === 'active';", "if (active)", "token-actions", "Sample vault-backup command", `id="sampleCommand"`, "window.vaultConfirm", "addEventListener('beforeunload'", "async function refreshTokens()"}},
 		{"security.gohtml", []string{`id="settingsForm"`, `id="extensionsForm"`, `id="saveExtensions"`, `Enable app extensions permanently`, `id="enableOperatorsExtension"`, `id="enableBackupExtension"`, `id="enforceMTLS"`, `id="autoBlockLoginBruteforceIP"`, `id="fileLogging"`, `id="viewBlockedIPs"`, `id="blockedIPsDialog"`}},
 		{"account.gohtml", []string{`id="totpSetupPanel"`, `id="openTOTPSetup"`, `>Setup 2FA</button>`, `<dialog id="totpSetupDialog"`, `id="closeTOTPSetup"`, `id="setupTOTP"`, `id="totpQRCode"`, `id="enableForm"`, `id="totpEnabledPanel"`, `id="openRecoveryCodesDialog"`, `<dialog id="recoveryCodesDialog"`, `id="regenerateRecoveryCodesForm"`, `<dialog id="disableTOTPDialog"`, `id="openDisableTOTPDialog"`, `id="timezoneForm"`, `id="accountTimezone"`, "/v1/account/timezone", `<dialog id="passwordDialog"`, `id="passwordForm"`, `id="currentPassword"`, `id="newPassword"`, `id="repeatNewPassword"`, "/v1/account/totp/recovery-codes", "/v1/account/password", "/qrcode.js", "/v1/account/totp"}},
@@ -708,6 +708,25 @@ func TestBrowseSecretsGroupsAndPaginates(t *testing.T) {
 		!strings.Contains(allResponse.Body.String(), `"paths":["dummy/app/secret2","dummy/app/z-nested/secret3","other","production/database"]`) ||
 		!strings.Contains(allResponse.Body.String(), `"total":5`) {
 		t.Fatalf("all-path browse response = status %d, body %s", allResponse.Code, allResponse.Body.String())
+	}
+
+	searchRequest := httptest.NewRequest(http.MethodGet, "/v1/secrets-browser?all=true&q=APP%2FSECRET&limit=10", nil)
+	searchRequest.AddCookie(&http.Cookie{Name: "vault_session", Value: "session"})
+	searchResponse := httptest.NewRecorder()
+	s.browseSecrets(searchResponse, searchRequest)
+	if searchResponse.Code != http.StatusOK ||
+		!strings.Contains(searchResponse.Body.String(), `"paths":["dummy/app/secret1","dummy/app/secret2"]`) ||
+		!strings.Contains(searchResponse.Body.String(), `"total":2`) ||
+		!strings.Contains(searchResponse.Body.String(), `"q":"APP/SECRET"`) {
+		t.Fatalf("search browse response = status %d, body %s", searchResponse.Code, searchResponse.Body.String())
+	}
+
+	longSearch := httptest.NewRequest(http.MethodGet, "/v1/secrets-browser?all=true&q="+strings.Repeat("a", 257), nil)
+	longSearch.AddCookie(&http.Cookie{Name: "vault_session", Value: "session"})
+	longSearchResponse := httptest.NewRecorder()
+	s.browseSecrets(longSearchResponse, longSearch)
+	if longSearchResponse.Code != http.StatusBadRequest {
+		t.Fatalf("long search status = %d, body %s", longSearchResponse.Code, longSearchResponse.Body.String())
 	}
 }
 
