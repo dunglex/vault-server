@@ -539,6 +539,8 @@ def main() -> None:
                 "file_logging": False,
                 "disable_access_log": False,
                 "allow_operator_audit": False,
+                "operators_extension_enabled": True,
+                "backup_extension_enabled": False,
             },
             "security settings after disabling operator audit",
         )

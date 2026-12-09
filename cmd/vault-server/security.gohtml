@@ -33,6 +33,26 @@
   </header>
   <div id="error" class="notice" role="alert"></div>
   <section class="panel">
+    <h2 class="section-label">App extensions</h2>
+    <p class="muted">Extensions can be enabled after setup. Enabling an extension is permanent and cannot be undone from the web interface.</p>
+    <form id="extensionsForm">
+      <label class="setting-option">
+        <input id="enableOperatorsExtension" type="checkbox">
+        Enable Operators extension
+      </label>
+      <p class="muted">Allows an administrator to create scoped Operator accounts and delegate secret and API-token management.</p>
+      <label class="setting-option">
+        <input id="enableBackupExtension" type="checkbox">
+        Enable Backup extension
+      </label>
+      <p class="muted">Adds scheduled backups, on-demand server archives, restore operations, and optional S3 copies.</p>
+      <div class="row-actions settings-submit-actions">
+        <button id="saveExtensions" type="submit">Save extensions</button>
+        <span id="extensionsSaved" class="success" role="status"></span>
+      </div>
+    </form>
+  </section>
+  <section class="panel">
     <h2 class="section-label">Security settings</h2>
     <p>Mutual TLS enforcement applies to Vault API traffic. Admin pages and health checks remain available without a client certificate. Enforced API requests must use HTTPS; a TLS-terminating proxy must use TLS passthrough or HTTPS to the server.</p>
     <form id="settingsForm">
@@ -120,7 +140,15 @@ async function loadSettings() {
     document.getElementById('enforceMFA').checked = settings.enforce_mfa;
     document.getElementById('fileLogging').checked = settings.file_logging;
     document.getElementById('disableAccessLog').checked = settings.disable_access_log;
-    {{if .HasOperators}}document.getElementById('allowOperatorAudit').checked = settings.allow_operator_audit;{{end}}
+    const allowOperatorAudit = document.getElementById('allowOperatorAudit');
+    if (allowOperatorAudit) allowOperatorAudit.checked = settings.allow_operator_audit;
+    const operatorsExtension = document.getElementById('enableOperatorsExtension');
+    operatorsExtension.checked = settings.operators_extension_enabled;
+    operatorsExtension.disabled = settings.operators_extension_enabled;
+    const backupExtension = document.getElementById('enableBackupExtension');
+    backupExtension.checked = settings.backup_extension_enabled;
+    backupExtension.disabled = settings.backup_extension_enabled;
+    document.getElementById('saveExtensions').disabled = settings.operators_extension_enabled && settings.backup_extension_enabled;
   } catch (error) {
     errorBox.textContent = error.message;
   }
@@ -140,13 +168,49 @@ document.getElementById('settingsForm').addEventListener('submit', async event =
       file_logging:document.getElementById('fileLogging').checked,
       disable_access_log:document.getElementById('disableAccessLog').checked
     };
-    {{if .HasOperators}}settingsPayload.allow_operator_audit = document.getElementById('allowOperatorAudit').checked;{{end}}
-    const updated = await api('/v1/settings', {
+    const operatorAudit = document.getElementById('allowOperatorAudit');
+    if (operatorAudit) settingsPayload.allow_operator_audit = operatorAudit.checked;
+    await api('/v1/settings', {
       method:'PUT',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify(settingsPayload)
     });
     saved.textContent = 'Settings saved.';
+  } catch (error) {
+    errorBox.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+document.getElementById('extensionsForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = document.getElementById('saveExtensions');
+  const saved = document.getElementById('extensionsSaved');
+  const enableOperators = document.getElementById('enableOperatorsExtension');
+  const enableBackup = document.getElementById('enableBackupExtension');
+  const extensionPayload = {};
+  if (!enableOperators.disabled && enableOperators.checked) extensionPayload.enable_operators_extension = true;
+  if (!enableBackup.disabled && enableBackup.checked) extensionPayload.enable_backup_extension = true;
+  const selected = [];
+  if (extensionPayload.enable_operators_extension) selected.push('Operators');
+  if (extensionPayload.enable_backup_extension) selected.push('Backup');
+  if (selected.length === 0) return;
+  const confirmed = await window.vaultConfirm(
+    `Enable ${selected.join(' and ')}? This action cannot be undone from the web interface.`,
+    {title:'Enable app extensions permanently', confirmButtonText:'Enable extensions'}
+  );
+  if (!confirmed) return;
+  button.disabled = true;
+  saved.textContent = '';
+  errorBox.textContent = '';
+  try {
+    await api('/v1/settings', {
+      method:'PUT',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(extensionPayload)
+    });
+    saved.textContent = 'Extensions enabled.';
+    location.reload();
   } catch (error) {
     errorBox.textContent = error.message;
   } finally {

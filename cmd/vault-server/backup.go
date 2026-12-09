@@ -85,6 +85,12 @@ func (s *server) backupHandlerOrNew() *backup.Handler {
 	return s.backupHandler
 }
 
+func (s *server) refreshServerBackupConfig() {
+	if s.backupHandler != nil {
+		s.backupHandler.SetConfig(backupConfig(s.backupConfig))
+	}
+}
+
 func (s *server) recordServerBackupAudit(r *http.Request, outcome, detail string) {
 	if s.auditStore == nil {
 		return

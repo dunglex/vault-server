@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"vault-server/internal/backup"
 )
 
 type managedClientCA struct {
@@ -340,6 +342,8 @@ func (s *server) getSettings(w http.ResponseWriter, r *http.Request) {
 		"file_logging":                   fileLogging,
 		"disable_access_log":             accessLogDisabled,
 		"allow_operator_audit":           operatorAudit,
+		"operators_extension_enabled":    s.operatorDB != nil,
+		"backup_extension_enabled":       s.backupEnabled,
 	})
 }
 
@@ -358,21 +362,48 @@ func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		FileLogging                *bool `json:"file_logging"`
 		DisableAccessLog           *bool `json:"disable_access_log"`
 		AllowOperatorAudit         *bool `json:"allow_operator_audit"`
+		EnableOperators            *bool `json:"enable_operators_extension"`
+		EnableBackup               *bool `json:"enable_backup_extension"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid settings"})
 		return
 	}
-	if request.AllowOperatorAudit != nil && s.operatorDB == nil {
+	enableOperators := request.EnableOperators != nil && *request.EnableOperators && s.operatorDB == nil
+	enableBackup := request.EnableBackup != nil && *request.EnableBackup && !s.backupEnabled
+	if request.AllowOperatorAudit != nil && s.operatorDB == nil && !enableOperators {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "operator extension is not enabled"})
 		return
 	}
 	if request.EnforceMTLS == nil && request.AutoBlockLoginBruteforceIP == nil &&
 		request.EnforceMFA == nil && request.FileLogging == nil && request.DisableAccessLog == nil &&
-		request.AllowOperatorAudit == nil {
+		request.AllowOperatorAudit == nil && !enableOperators && !enableBackup {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no settings provided"})
 		return
 	}
+	operatorsPrepared := false
+	if enableOperators {
+		if err := s.enableOperatorsExtension(); err != nil {
+			log.Printf("ERROR: could not enable operators extension: %v", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not enable operators extension"})
+			return
+		}
+		operatorsPrepared = true
+	}
+	settingsSaved := false
+	defer func() {
+		if operatorsPrepared && !settingsSaved {
+			if s.operatorDB != nil {
+				_ = s.operatorDB.Close()
+			}
+			s.operatorDB = nil
+			s.operatorHandler = nil
+			s.operatorMasterKey = nil
+			s.backupConfig.operatorDBPath = ""
+			s.backupConfig.operatorKey = nil
+			s.refreshServerBackupConfig()
+		}
+	}()
 	enforced, err := s.mtlsSettings()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read settings"})
@@ -512,11 +543,41 @@ func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if enableOperators {
+		if _, err := tx.Exec(
+			"INSERT INTO server_settings(key, value) VALUES (?, 'true') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+			operatorExtensionEnabledSetting,
+		); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save extension settings"})
+			return
+		}
+	}
+	if enableBackup {
+		if _, err := tx.Exec(
+			"INSERT INTO server_settings(key, value) VALUES (?, 'true') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+			backup.EnabledSetting,
+		); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save extension settings"})
+			return
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save settings"})
 		return
 	}
+	settingsSaved = true
 	fileLoggingSaved = preparedFileLogging
+	if enableBackup {
+		s.backupEnabled = true
+		automatic, cronExpression, _, settingsErr := backup.ReadSettings(s.db)
+		if settingsErr != nil {
+			log.Printf("ERROR: backup extension was enabled but its settings could not be read: %v", settingsErr)
+		} else if automatic {
+			if err := s.backupHandlerOrNew().ConfigureSchedule(true, cronExpression); err != nil {
+				log.Printf("ERROR: backup extension was enabled but its schedule could not be applied: %v", err)
+			}
+		}
+	}
 	if request.DisableAccessLog != nil && s.logWriter != nil {
 		s.logWriter.setAccessLoggingEnabled(!accessLogDisabled)
 	}
@@ -549,6 +610,18 @@ func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		detail += operatorAuditSetting + "=" + strconv.FormatBool(operatorAudit)
 	}
+	if enableOperators {
+		if detail != "" {
+			detail += ","
+		}
+		detail += operatorExtensionEnabledSetting + "=true"
+	}
+	if enableBackup {
+		if detail != "" {
+			detail += ","
+		}
+		detail += backup.EnabledSetting + "=true"
+	}
 	s.recordAuditEvent(r, "update_settings", "success", s.auditRequestActor(r, "web"), "web", "server-settings", detail)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"enforce_mtls":                   enforced,
@@ -557,6 +630,8 @@ func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		"file_logging":                   fileLogging,
 		"disable_access_log":             accessLogDisabled,
 		"allow_operator_audit":           operatorAudit,
+		"operators_extension_enabled":    s.operatorDB != nil,
+		"backup_extension_enabled":       s.backupEnabled,
 	})
 }
 

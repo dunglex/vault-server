@@ -101,6 +101,12 @@ func (s *server) enableOperatorsExtension() error {
 		_ = db.Close()
 		return err
 	}
+	if s.db != nil {
+		if err := operator.MigrateLegacyAccounts(s.db, db); err != nil {
+			_ = db.Close()
+			return err
+		}
+	}
 	if err := os.Chmod(s.operatorDBPath, 0600); err != nil {
 		_ = db.Close()
 		return err
@@ -110,6 +116,7 @@ func (s *server) enableOperatorsExtension() error {
 	s.operatorHandler = s.newOperatorHandler()
 	s.backupConfig.operatorDBPath = s.operatorDBPath
 	s.backupConfig.operatorKey = masterKey
+	s.refreshServerBackupConfig()
 	return nil
 }
 

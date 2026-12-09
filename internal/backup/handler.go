@@ -34,6 +34,7 @@ type Handler struct {
 	deps   Dependencies
 
 	dbMu      sync.RWMutex
+	configMu  sync.RWMutex
 	mu        sync.Mutex
 	runMu     sync.Mutex
 	scheduler *cron.Scheduler
@@ -50,10 +51,22 @@ func (h *Handler) SetDB(db *sql.DB) {
 	h.dbMu.Unlock()
 }
 
+func (h *Handler) SetConfig(config Config) {
+	h.configMu.Lock()
+	h.config = config
+	h.configMu.Unlock()
+}
+
 func (h *Handler) database() *sql.DB {
 	h.dbMu.RLock()
 	defer h.dbMu.RUnlock()
 	return h.db
+}
+
+func (h *Handler) configuration() Config {
+	h.configMu.RLock()
+	defer h.configMu.RUnlock()
+	return h.config
 }
 
 func (h *Handler) Enabled() bool {
@@ -178,7 +191,7 @@ func (h *Handler) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if enabled {
-		if err := ValidateDatabaseScope(h.config); err != nil {
+		if err := ValidateDatabaseScope(h.configuration()); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
@@ -311,7 +324,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	if !h.requireAdmin(w, r) {
 		return
 	}
-	backups, err := List(h.config.BackupDir)
+	backups, err := List(h.configuration().BackupDir)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read server backups"})
 		return
@@ -419,7 +432,8 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	archivePath, backupErr := CreateWithMetadata(h.config.DataDir, h.config.BackupDir, metadata)
+	config := h.configuration()
+	archivePath, backupErr := CreateWithMetadata(config.DataDir, config.BackupDir, metadata)
 	if h.deps.ReopenDatabases != nil {
 		if err := h.deps.ReopenDatabases(); err != nil {
 			h.audit(r, "failure", "database_reopen_error")
@@ -441,7 +455,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	if h.deps.SaveSuccess != nil {
 		_ = h.deps.SaveSuccess(time.Now().UTC())
 	}
-	_ = Prune(h.config.BackupDir, time.Now().UTC().Add(-Retention))
+	_ = Prune(h.configuration().BackupDir, time.Now().UTC().Add(-Retention))
 	detail := ""
 	if s3Key != "" {
 		detail = "s3_key=" + s3Key
@@ -497,7 +511,8 @@ func (h *Handler) Restore(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	restoreErr := Restore(h.config.BackupDir, h.config.DataDir, request.Name, h.config.MasterKey)
+	config := h.configuration()
+	restoreErr := Restore(config.BackupDir, config.DataDir, request.Name, config.MasterKey)
 	if h.deps.ReopenDatabases != nil {
 		reopenErr := h.deps.ReopenDatabases()
 		if reopenErr != nil {
@@ -521,7 +536,7 @@ func (h *Handler) StartScheduler() error {
 		return err
 	}
 	if h.Enabled() && enabled {
-		if err := ValidateDatabaseScope(h.config); err != nil {
+		if err := ValidateDatabaseScope(h.configuration()); err != nil {
 			scheduler.Stop()
 			return err
 		}
@@ -558,7 +573,7 @@ func (h *Handler) ConfigureSchedule(enabled bool, expression string) error {
 		if err := ValidateCron(expression); err != nil {
 			return err
 		}
-		if err := ValidateDatabaseScope(h.config); err != nil {
+		if err := ValidateDatabaseScope(h.configuration()); err != nil {
 			return err
 		}
 		if h.job != nil {
@@ -621,7 +636,8 @@ func (h *Handler) performScheduled() {
 			return
 		}
 	}
-	archivePath, backupErr := CreateWithMetadata(h.config.DataDir, h.config.BackupDir, metadata)
+	config := h.configuration()
+	archivePath, backupErr := CreateWithMetadata(config.DataDir, config.BackupDir, metadata)
 	if h.deps.ReopenDatabases != nil {
 		reopenErr := h.deps.ReopenDatabases()
 		if reopenErr != nil {
@@ -644,7 +660,7 @@ func (h *Handler) performScheduled() {
 	if h.deps.SaveSuccess != nil {
 		_ = h.deps.SaveSuccess(time.Now().UTC())
 	}
-	_ = Prune(h.config.BackupDir, time.Now().UTC().Add(-Retention))
+	_ = Prune(h.configuration().BackupDir, time.Now().UTC().Add(-Retention))
 	detail := ""
 	if s3Key != "" {
 		detail = "s3_key=" + s3Key

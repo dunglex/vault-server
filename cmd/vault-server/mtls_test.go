@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"database/sql"
+
+	"vault-server/internal/backup"
 )
 
 func TestManagedCertificateUsesTokenExpiry(t *testing.T) {
@@ -184,6 +186,53 @@ func TestMFAEnforcementSettingPersistsAndSupportsPartialUpdates(t *testing.T) {
 	}
 	if settings := readSettings(); !settings {
 		t.Fatal("partial settings update did not preserve MFA enforcement")
+	}
+}
+
+func TestExtensionsCanBeEnabledAfterSetup(t *testing.T) {
+	s := newOperatorTestServer(t)
+	if err := s.operatorDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s.operatorDB = nil
+	s.operatorHandler = nil
+	s.operatorDBPath = filepath.Join(t.TempDir(), "late-operators.db")
+	s.dbPassword = "late-extension-password"
+	s.backupEnabled = false
+
+	response := httptest.NewRecorder()
+	s.updateSettings(response, operatorRequestWithSession(
+		http.MethodPut,
+		"/v1/settings",
+		`{"enable_operators_extension":true,"enable_backup_extension":true}`,
+		"admin-session",
+		true,
+	))
+	if response.Code != http.StatusOK {
+		t.Fatalf("enable extensions status = %d, body %s", response.Code, response.Body.String())
+	}
+	var updated struct {
+		Operators bool `json:"operators_extension_enabled"`
+		Backup    bool `json:"backup_extension_enabled"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if !updated.Operators || !updated.Backup {
+		t.Fatalf("extension response = %+v, want both enabled", updated)
+	}
+	if s.operatorDB == nil || s.operatorHandler == nil || !s.backupEnabled {
+		t.Fatal("extensions were not activated in the running server")
+	}
+	var operatorSetting, backupSetting string
+	if err := s.db.QueryRow("SELECT value FROM server_settings WHERE key = ?", operatorExtensionEnabledSetting).Scan(&operatorSetting); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRow("SELECT value FROM server_settings WHERE key = ?", backup.EnabledSetting).Scan(&backupSetting); err != nil {
+		t.Fatal(err)
+	}
+	if operatorSetting != "true" || backupSetting != "true" {
+		t.Fatalf("persisted extension settings = (%q, %q)", operatorSetting, backupSetting)
 	}
 }
 

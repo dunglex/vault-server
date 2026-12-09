@@ -40,6 +40,10 @@ also recovered after upgrading.
 Selecting Backup enables the `/backup.html` menu for scheduled backups,
 on-demand archives, and restoring server data archives.
 
+Extensions skipped during setup can be enabled later by an Admin from
+`/security.html`. Enabling is immediate and persists across restarts. Extensions
+cannot be disabled from the web interface once enabled.
+
 The initial account has the **Admin** role. The default installation is
 administrator-only: operator routes and accounts are disabled unless Operators
 is enabled during setup or an operator database is configured with `--operator-db` or
