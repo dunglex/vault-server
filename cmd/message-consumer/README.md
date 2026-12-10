@@ -37,6 +37,7 @@ configuration error.
 From the repository root, start with
 `cp cmd/message-consumer/.env_example .env`, fill in required values, and
 restrict the file with `chmod 600 .env`; it may contain credentials.
+Replace `CHANGE_ME` with an admin-created managed Vault API token.
 
 | Flag | Environment variable | Description |
 | --- | --- | --- |

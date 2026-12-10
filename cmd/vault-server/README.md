@@ -166,6 +166,17 @@ Start it with:
 ./bin/vault-server
 ```
 
+Start from the sample environment file when preferred:
+
+```bash
+cp cmd/vault-server/.env_example .env
+chmod 600 .env
+```
+
+Replace `CHANGE_ME`, review the listener addresses and optional integrations,
+then start the server. The resulting `.env` can contain the database password
+and setup key and should never be committed.
+
 Use another file with `--env-file` or `VAULT_SERVER_ENV_FILE`:
 
 ```bash
