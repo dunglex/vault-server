@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Login - Vault Server</title>
+  <title>Login - {{appName .AppName}}</title>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300italic,700,700italic">
   <link rel="stylesheet" href="/normalize.css">
   <link rel="stylesheet" href="/miligram.css">
@@ -32,7 +32,7 @@
 </head>
 <body class="auth-page">
 <main class="panel auth-card">
-    <h1 class="brand"><a href="/">Vault Server</a></h1>
+    <h1 class="brand"><a href="/">{{appName .AppName}}</a></h1>
     <p class="muted">Sign in to manage secrets and API tokens.</p>
     {{if .AutoBlockLoginIPEnabled}}<p class="notice" role="note">Failed sign-in attempts are recorded with your IP address. Repeated failed attempts may result in this IP being blocked from signing in.</p>{{end}}
     <div id="error" class="notice" role="alert"></div>

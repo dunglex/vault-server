@@ -189,6 +189,70 @@ func TestMFAEnforcementSettingPersistsAndSupportsPartialUpdates(t *testing.T) {
 	}
 }
 
+func TestAppNamePersistsAndRendersAcrossSettingsAndPages(t *testing.T) {
+	s := newOperatorTestServer(t)
+
+	initial := httptest.NewRecorder()
+	s.getSettings(initial, operatorRequestWithSession(
+		http.MethodGet, "/v1/settings", "", "admin-session", true,
+	))
+	if initial.Code != http.StatusOK || !strings.Contains(initial.Body.String(), `"app_name":"Vault Server"`) {
+		t.Fatalf("initial app name = %d, body %s", initial.Code, initial.Body.String())
+	}
+
+	update := httptest.NewRecorder()
+	s.updateSettings(update, operatorRequestWithSession(
+		http.MethodPut, "/v1/settings", `{"app_name":"  Research Vault  "}`, "admin-session", true,
+	))
+	if update.Code != http.StatusOK || !strings.Contains(update.Body.String(), `"app_name":"Research Vault"`) {
+		t.Fatalf("update app name = %d, body %s", update.Code, update.Body.String())
+	}
+	var stored string
+	if err := s.db.QueryRow("SELECT value FROM server_settings WHERE key = ?", appNameSetting).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != "Research Vault" {
+		t.Fatalf("stored app name = %q, want Research Vault", stored)
+	}
+
+	page := httptest.NewRecorder()
+	s.renderPage(page, "login.gohtml", http.StatusOK, map[string]bool{"AutoBlockLoginIPEnabled": false})
+	if page.Code != http.StatusOK ||
+		!strings.Contains(page.Body.String(), "<title>Login - Research Vault</title>") ||
+		!strings.Contains(page.Body.String(), `<h1 class="brand"><a href="/">Research Vault</a></h1>`) {
+		t.Fatalf("branded login page = %d, body %s", page.Code, page.Body.String())
+	}
+}
+
+func TestAppNameRejectsBlankControlAndOversizedValues(t *testing.T) {
+	s := newOperatorTestServer(t)
+	for _, test := range []struct {
+		name  string
+		value string
+	}{
+		{name: "blank", value: "   "},
+		{name: "control character", value: "Research\nVault"},
+		{name: "too long", value: strings.Repeat("a", maxAppNameLength+1)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			payload, err := json.Marshal(map[string]string{"app_name": test.value})
+			if err != nil {
+				t.Fatal(err)
+			}
+			response := httptest.NewRecorder()
+			s.updateSettings(response, operatorRequestWithSession(
+				http.MethodPut, "/v1/settings", string(payload), "admin-session", true,
+			))
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("invalid app name status = %d, body %s", response.Code, response.Body.String())
+			}
+		})
+	}
+	if s.currentAppName() != defaultAppName {
+		t.Fatalf("invalid update changed running app name to %q", s.currentAppName())
+	}
+}
+
 func TestExtensionsCanBeEnabledAfterSetup(t *testing.T) {
 	s := newOperatorTestServer(t)
 	if err := s.operatorDB.Close(); err != nil {

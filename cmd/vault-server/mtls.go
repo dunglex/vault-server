@@ -336,6 +336,7 @@ func (s *server) getSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
+		"app_name":                       s.currentAppName(),
 		"enforce_mtls":                   enforced,
 		"auto_block_login_bruteforce_ip": autoBlock,
 		"enforce_mfa":                    enforceMFA,
@@ -356,18 +357,28 @@ func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request struct {
-		EnforceMTLS                *bool `json:"enforce_mtls"`
-		AutoBlockLoginBruteforceIP *bool `json:"auto_block_login_bruteforce_ip"`
-		EnforceMFA                 *bool `json:"enforce_mfa"`
-		FileLogging                *bool `json:"file_logging"`
-		DisableAccessLog           *bool `json:"disable_access_log"`
-		AllowOperatorAudit         *bool `json:"allow_operator_audit"`
-		EnableOperators            *bool `json:"enable_operators_extension"`
-		EnableBackup               *bool `json:"enable_backup_extension"`
+		AppName                    *string `json:"app_name"`
+		EnforceMTLS                *bool   `json:"enforce_mtls"`
+		AutoBlockLoginBruteforceIP *bool   `json:"auto_block_login_bruteforce_ip"`
+		EnforceMFA                 *bool   `json:"enforce_mfa"`
+		FileLogging                *bool   `json:"file_logging"`
+		DisableAccessLog           *bool   `json:"disable_access_log"`
+		AllowOperatorAudit         *bool   `json:"allow_operator_audit"`
+		EnableOperators            *bool   `json:"enable_operators_extension"`
+		EnableBackup               *bool   `json:"enable_backup_extension"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid settings"})
 		return
+	}
+	appName := s.currentAppName()
+	if request.AppName != nil {
+		var err error
+		appName, err = normalizeAppName(*request.AppName)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
 	}
 	enableOperators := request.EnableOperators != nil && *request.EnableOperators && s.operatorDB == nil
 	enableBackup := request.EnableBackup != nil && *request.EnableBackup && !s.backupEnabled
@@ -377,7 +388,7 @@ func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if request.EnforceMTLS == nil && request.AutoBlockLoginBruteforceIP == nil &&
 		request.EnforceMFA == nil && request.FileLogging == nil && request.DisableAccessLog == nil &&
-		request.AllowOperatorAudit == nil && !enableOperators && !enableBackup {
+		request.AllowOperatorAudit == nil && request.AppName == nil && !enableOperators && !enableBackup {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no settings provided"})
 		return
 	}
@@ -484,6 +495,16 @@ func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+	if request.AppName != nil {
+		if _, err := tx.Exec(
+			"INSERT INTO server_settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+			appNameSetting,
+			appName,
+		); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save settings"})
+			return
+		}
+	}
 	if request.EnforceMTLS != nil {
 		if _, err := tx.Exec(
 			"INSERT INTO server_settings(key, value) VALUES ('enforce_mtls', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -567,6 +588,11 @@ func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	settingsSaved = true
 	fileLoggingSaved = preparedFileLogging
+	if request.AppName != nil {
+		s.appNameMu.Lock()
+		s.appName = appName
+		s.appNameMu.Unlock()
+	}
 	if enableBackup {
 		s.backupEnabled = true
 		automatic, cronExpression, _, settingsErr := backup.ReadSettings(s.db)
@@ -589,8 +615,14 @@ func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	detail := ""
+	if request.AppName != nil {
+		detail = appNameSetting + "=" + appName
+	}
 	if request.EnforceMFA != nil {
-		detail = enforceMFASetting + "=" + strconv.FormatBool(enforceMFA)
+		if detail != "" {
+			detail += ","
+		}
+		detail += enforceMFASetting + "=" + strconv.FormatBool(enforceMFA)
 	}
 	if request.FileLogging != nil {
 		if detail != "" {
@@ -624,6 +656,7 @@ func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAuditEvent(r, "update_settings", "success", s.auditRequestActor(r, "web"), "web", "server-settings", detail)
 	writeJSON(w, http.StatusOK, map[string]any{
+		"app_name":                       s.currentAppName(),
 		"enforce_mtls":                   enforced,
 		"auto_block_login_bruteforce_ip": autoBlock,
 		"enforce_mfa":                    enforceMFA,

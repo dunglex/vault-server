@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,6 +16,20 @@ import (
 )
 
 const totpTestPassword = "current-account-password"
+
+func TestTOTPProvisioningURIUsesAppName(t *testing.T) {
+	uri := totpProvisioningURI("secret", "admin", "Research Vault")
+	if !strings.Contains(uri, "otpauth://totp/Research%20Vault:admin?") {
+		t.Fatalf("provisioning URI label = %q", uri)
+	}
+	parsed, err := url.Parse(uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Query().Get("issuer") != "Research Vault" {
+		t.Fatalf("provisioning URI issuer = %q", parsed.Query().Get("issuer"))
+	}
+}
 
 func newTOTPTestServer(t *testing.T) *server {
 	t.Helper()

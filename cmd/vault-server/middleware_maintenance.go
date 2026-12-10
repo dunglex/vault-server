@@ -42,7 +42,9 @@ func (s *server) maintenanceGate(next http.Handler) http.Handler {
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusServiceUnavailable)
-			if err := pageTemplate.ExecuteTemplate(w, "maintenance.gohtml", nil); err != nil {
+			if err := pageTemplate.ExecuteTemplate(w, "maintenance.gohtml", map[string]string{
+				"AppName": s.currentAppName(),
+			}); err != nil {
 				log.Printf("ERROR: could not render maintenance.gohtml: %v", err)
 			}
 			return

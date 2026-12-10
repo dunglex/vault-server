@@ -533,6 +533,7 @@ def main() -> None:
         require(
             settings
             == {
+                "app_name": "Vault Server",
                 "enforce_mtls": False,
                 "auto_block_login_bruteforce_ip": True,
                 "enforce_mfa": False,

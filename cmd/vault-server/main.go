@@ -31,6 +31,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -50,6 +52,9 @@ const (
 	loginAttemptLimit   = 5
 	loginAttemptWindow  = 10 * time.Minute
 	shutdownTimeout     = 15 * time.Second
+	defaultAppName      = "Vault Server"
+	appNameSetting      = "app_name"
+	maxAppNameLength    = 64
 )
 
 type server struct {
@@ -65,6 +70,7 @@ type server struct {
 	setupKeyPath      string
 	setupDeadline     time.Time
 	adminName         string
+	appName           string
 	aead              cipher.AEAD
 	secretsAEAD       cipher.AEAD
 	clientCA          *managedClientCA
@@ -77,6 +83,7 @@ type server struct {
 	lastBackup        string
 	backupEnabled     bool
 
+	appNameMu         sync.RWMutex
 	mu                sync.Mutex
 	backupMu          sync.Mutex
 	backupRunMu       sync.Mutex
@@ -120,6 +127,7 @@ type setupDomainsRequest struct {
 
 type setupAdminRequest struct {
 	SetupKey             string `json:"setup_key"`
+	AppName              string `json:"app_name"`
 	Username             string `json:"username"`
 	Password             string `json:"password"`
 	PasswordConfirmation string `json:"password_confirmation"`
@@ -149,7 +157,61 @@ func (w httpErrorLogWriter) Write(p []byte) (int, error) {
 //go:embed *.gohtml public
 var embeddedFiles embed.FS
 
-var pageTemplate = template.Must(template.ParseFS(embeddedFiles, "*.gohtml"))
+var pageTemplate = template.Must(template.New("").Funcs(template.FuncMap{
+	"appName": displayAppName,
+}).ParseFS(embeddedFiles, "*.gohtml"))
+
+func displayAppName(value any) string {
+	name, ok := value.(string)
+	if !ok || strings.TrimSpace(name) == "" {
+		return defaultAppName
+	}
+	return name
+}
+
+func normalizeAppName(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", errors.New("app name is required")
+	}
+	if utf8.RuneCountInString(value) > maxAppNameLength {
+		return "", fmt.Errorf("app name must be at most %d characters", maxAppNameLength)
+	}
+	for _, character := range value {
+		if unicode.IsControl(character) {
+			return "", errors.New("app name cannot contain control characters")
+		}
+	}
+	return value, nil
+}
+
+func (s *server) currentAppName() string {
+	s.appNameMu.RLock()
+	name := s.appName
+	s.appNameMu.RUnlock()
+	return displayAppName(name)
+}
+
+func (s *server) loadAppName() error {
+	value, err := readServerSetting(s.db, appNameSetting)
+	if err != nil {
+		return err
+	}
+	if value == "" {
+		s.appNameMu.Lock()
+		s.appName = defaultAppName
+		s.appNameMu.Unlock()
+		return nil
+	}
+	value, err = normalizeAppName(value)
+	if err != nil {
+		return fmt.Errorf("invalid stored app name: %w", err)
+	}
+	s.appNameMu.Lock()
+	s.appName = value
+	s.appNameMu.Unlock()
+	return nil
+}
 
 func main() {
 	log.SetOutput(os.Stdout)
@@ -455,6 +517,9 @@ func main() {
 	if s.operatorDB != nil {
 		s.operatorHandler = s.newOperatorHandler()
 		s.operatorMasterKey = operatorMasterKey
+	}
+	if err := s.loadAppName(); err != nil {
+		log.Fatal(err)
 	}
 	s.backupHandler = s.newServerBackupHandler()
 	activeServer = s
@@ -994,6 +1059,15 @@ func (s *server) setup(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "username required and password must be at least 12 characters"})
 		return
 	}
+	if strings.TrimSpace(req.AppName) == "" {
+		req.AppName = defaultAppName
+	}
+	appName, err := normalizeAppName(req.AppName)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	req.AppName = appName
 	if s.operatorDB != nil {
 		exists, err := s.accountExists(req.Username)
 		if err != nil {
@@ -1032,6 +1106,14 @@ func (s *server) setup(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not create account"})
 		return
 	}
+	if _, err := tx.Exec(
+		"INSERT INTO server_settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+		appNameSetting,
+		req.AppName,
+	); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save app settings"})
+		return
+	}
 	if req.EnableBackup {
 		if _, err := tx.Exec(
 			"INSERT INTO server_settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -1055,6 +1137,9 @@ func (s *server) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.adminName = req.Username
+	s.appNameMu.Lock()
+	s.appName = req.AppName
+	s.appNameMu.Unlock()
 	s.backupEnabled = req.EnableBackup
 	s.setupKey = ""
 	if err := os.Remove(s.setupKeyPath); err != nil && !os.IsNotExist(err) {
@@ -3023,7 +3108,7 @@ func (s *server) serveBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var output bytes.Buffer
-	if err := backup.RenderPageWithOptions(&output, s.operatorDB != nil); err != nil {
+	if err := backup.RenderPageWithBranding(&output, s.operatorDB != nil, s.currentAppName()); err != nil {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
@@ -3055,7 +3140,7 @@ func (s *server) serveOperators(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var output bytes.Buffer
-	if err := operator.RenderPageWithOptions(&output, s.backupEnabled); err != nil {
+	if err := operator.RenderPageWithBranding(&output, s.backupEnabled, s.currentAppName()); err != nil {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
@@ -3175,8 +3260,23 @@ func (s *server) serveNotFound(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) renderPage(w http.ResponseWriter, name string, status int, data any) {
+	templateData := map[string]any{"AppName": s.currentAppName()}
+	switch values := data.(type) {
+	case map[string]any:
+		for key, value := range values {
+			templateData[key] = value
+		}
+	case map[string]string:
+		for key, value := range values {
+			templateData[key] = value
+		}
+	case map[string]bool:
+		for key, value := range values {
+			templateData[key] = value
+		}
+	}
 	var output bytes.Buffer
-	if err := pageTemplate.ExecuteTemplate(&output, name, data); err != nil {
+	if err := pageTemplate.ExecuteTemplate(&output, name, templateData); err != nil {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}

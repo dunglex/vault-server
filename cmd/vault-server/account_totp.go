@@ -43,7 +43,7 @@ func (s *server) getAccountTOTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if pending {
 		response["secret"] = state.secret.String
-		response["provisioning_uri"] = totpProvisioningURI(state.secret.String, session.username)
+		response["provisioning_uri"] = totpProvisioningURI(state.secret.String, session.username, s.currentAppName())
 	}
 	writeJSON(w, http.StatusOK, response)
 }
@@ -93,7 +93,7 @@ func (s *server) setupAccountTOTP(w http.ResponseWriter, r *http.Request) {
 	s.recordAuditEvent(r, "start_mfa_setup", "success", session.username, "web", "account:"+session.username, "")
 	writeJSON(w, http.StatusOK, map[string]string{
 		"secret":           secret,
-		"provisioning_uri": totpProvisioningURI(secret, session.username),
+		"provisioning_uri": totpProvisioningURI(secret, session.username, s.currentAppName()),
 	})
 }
 
@@ -481,12 +481,13 @@ func (s *server) consumeRecoveryCodeForRequest(r *http.Request, username, code s
 	return true, nil
 }
 
-func totpProvisioningURI(secret, username string) string {
+func totpProvisioningURI(secret, username, appName string) string {
+	appName = displayAppName(appName)
 	query := url.Values{}
 	query.Set("secret", secret)
-	query.Set("issuer", "Vault Server")
+	query.Set("issuer", appName)
 	query.Set("algorithm", "SHA1")
 	query.Set("digits", "6")
 	query.Set("period", fmt.Sprintf("%d", int(totpPeriod/time.Second)))
-	return "otpauth://totp/Vault%20Server:" + url.PathEscape(username) + "?" + query.Encode()
+	return "otpauth://totp/" + url.PathEscape(appName) + ":" + url.PathEscape(username) + "?" + query.Encode()
 }

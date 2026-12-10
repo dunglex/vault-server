@@ -28,8 +28,9 @@ The startup script uses `data/vault.db`, `data/vault.db.key`, and `data/vault-se
 An unconfigured server allows initial administrator setup for 20 minutes. The setup window is stored in the database, so restarting the server does not reset it. After expiry, the setup page returns `423 Locked` until an administrator resets the unconfigured server's database state.
 
 First-run setup has five phases: validate the setup key, optionally configure
-domains and the server certificate, create the Admin account, select optional
-app extensions, and continue to the login page. Skipping domain configuration
+domains and the server certificate, choose the app name and create the Admin
+account, select optional app extensions, and continue to the login page.
+Skipping domain configuration
 keeps the current domain and certificate settings. When Operators is selected,
 setup initializes its encrypted operator database at the default
 `*-operators.db` path beside the main database; an explicitly configured
@@ -43,6 +44,9 @@ on-demand archives, and restoring server data archives.
 Extensions skipped during setup can be enabled later by an Admin from
 `/security.html`. Enabling is immediate and persists across restarts. Extensions
 cannot be disabled from the web interface once enabled.
+The app name defaults to **Vault Server**. Admins can change it from the
+Application settings section at `/security.html`; the name is used in page
+titles, navigation branding, login, and TOTP authenticator issuer labels.
 
 The initial account has the **Admin** role. The default installation is
 administrator-only: operator routes and accounts are disabled unless Operators

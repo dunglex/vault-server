@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Initial setup - Vault Server</title>
+  <title>Initial setup - {{appName .AppName}}</title>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300italic,700,700italic">
   <link rel="stylesheet" href="/normalize.css">
   <link rel="stylesheet" href="/miligram.css">
@@ -40,6 +40,7 @@
   <section id="phase3" hidden>
     <h2>Create administrator account</h2>
     <form id="adminForm">
+      <label>App name<input name="app_name" value="{{appName .AppName}}" maxlength="64" required></label>
       <label>Admin username<input name="username" autocomplete="username" required></label>
       <label>Password<input name="password" type="password" autocomplete="new-password" minlength="12" required></label>
       <label>Confirm password<input name="password_confirmation" type="password" autocomplete="new-password" minlength="12" required></label>
@@ -49,7 +50,7 @@
 
   <section id="phase4" hidden>
     <h2>App extensions</h2>
-    <p>Choose optional features for this Vault Server.</p>
+    <p>Choose optional features for this {{appName .AppName}}.</p>
     <form id="extensionsForm">
       <label class="setting-option">
         <input id="enableOperators" name="enable_operators" type="checkbox">

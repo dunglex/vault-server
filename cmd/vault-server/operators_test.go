@@ -128,7 +128,7 @@ func TestSetupPersistsOperatorsWithoutBackup(t *testing.T) {
 	}()
 	response := httptest.NewRecorder()
 	s.setup(response, httptest.NewRequest(http.MethodPost, "/v1/setup", strings.NewReader(
-		`{"setup_key":"setup-key","username":"admin","password":"correct-horse-battery","password_confirmation":"correct-horse-battery","enable_operators":true}`,
+		`{"setup_key":"setup-key","app_name":"Research Vault","username":"admin","password":"correct-horse-battery","password_confirmation":"correct-horse-battery","enable_operators":true}`,
 	)))
 	if response.Code != http.StatusCreated {
 		t.Fatalf("setup status = %d, body = %s", response.Code, response.Body.String())
@@ -136,6 +136,12 @@ func TestSetupPersistsOperatorsWithoutBackup(t *testing.T) {
 	var value string
 	if err := db.QueryRow("SELECT value FROM server_settings WHERE key = ?", operatorExtensionEnabledSetting).Scan(&value); err != nil || value != "true" {
 		t.Fatalf("operator extension setting = %q, error %v", value, err)
+	}
+	if err := db.QueryRow("SELECT value FROM server_settings WHERE key = ?", appNameSetting).Scan(&value); err != nil || value != "Research Vault" {
+		t.Fatalf("app name setting = %q, error %v", value, err)
+	}
+	if s.currentAppName() != "Research Vault" {
+		t.Fatalf("running app name = %q, want Research Vault", s.currentAppName())
 	}
 }
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Security - Vault Server</title>
+  <title>Security - {{appName .AppName}}</title>
   <link rel="stylesheet" href="/normalize.css">
   <link rel="stylesheet" href="/miligram.css">
   <link rel="stylesheet" href="/notyf.css">
@@ -12,7 +12,7 @@
 <body>
 <main class="app-shell">
   <header class="app-header">
-    <h1 class="brand"><a href="/">Vault Server</a></h1>
+    <h1 class="brand"><a href="/">{{appName .AppName}}</a></h1>
     <nav class="app-nav" aria-label="Security navigation">
       <button class="app-nav-toggle" type="button" aria-label="Open navigation menu" aria-expanded="false" aria-controls="app-nav-links">
         <svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24">
@@ -32,6 +32,17 @@
     </nav>
   </header>
   <div id="error" class="notice" role="alert"></div>
+  <section class="panel">
+    <h2 class="section-label">Application settings</h2>
+    <form id="appSettingsForm">
+      <label>App name<input id="appName" name="app_name" maxlength="64" required></label>
+      <p class="muted">Displayed in page titles, navigation, login, and authenticator setup.</p>
+      <div class="row-actions settings-submit-actions">
+        <button id="saveAppName" type="submit">Save app name</button>
+        <span id="appNameSaved" class="success" role="status"></span>
+      </div>
+    </form>
+  </section>
   <section class="panel">
     <h2 class="section-label">App extensions</h2>
     <p class="muted">Extensions can be enabled after setup. Enabling an extension is permanent and cannot be undone from the web interface.</p>
@@ -135,6 +146,7 @@ async function api(url, options = {}) {
 async function loadSettings() {
   try {
     const settings = await api('/v1/settings');
+    document.getElementById('appName').value = settings.app_name;
     document.getElementById('enforceMTLS').checked = settings.enforce_mtls;
     document.getElementById('autoBlockLoginBruteforceIP').checked = settings.auto_block_login_bruteforce_ip;
     document.getElementById('enforceMFA').checked = settings.enforce_mfa;
@@ -153,6 +165,27 @@ async function loadSettings() {
     errorBox.textContent = error.message;
   }
 }
+document.getElementById('appSettingsForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = document.getElementById('saveAppName');
+  const saved = document.getElementById('appNameSaved');
+  button.disabled = true;
+  saved.textContent = '';
+  errorBox.textContent = '';
+  try {
+    await api('/v1/settings', {
+      method:'PUT',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({app_name:document.getElementById('appName').value.trim()})
+    });
+    saved.textContent = 'App name saved. Reloading…';
+    location.reload();
+  } catch (error) {
+    errorBox.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
 document.getElementById('settingsForm').addEventListener('submit', async event => {
   event.preventDefault();
   const button = document.getElementById('saveSettings');
