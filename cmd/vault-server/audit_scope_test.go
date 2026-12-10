@@ -238,11 +238,11 @@ func TestOperatorAuditSettingIsVisibleOnlyWhenExtensionIsEnabled(t *testing.T) {
 		response := httptest.NewRecorder()
 		s.serveAdminProtectedPage(response, operatorRequestWithSession(
 			http.MethodGet,
-			"/security.html",
+			"/settings.html",
 			"",
 			"admin-session",
 			true,
-		), "security.gohtml")
+		), "settings.gohtml")
 		return response
 	}
 

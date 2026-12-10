@@ -359,14 +359,14 @@ func TestTemporaryPasswordSessionRestrictsAccess(t *testing.T) {
 	}
 }
 
-func TestLegacySettingsRedirectsToSecurity(t *testing.T) {
+func TestLegacySecurityRedirectsToSettings(t *testing.T) {
 	response := httptest.NewRecorder()
-	redirectSecurityPage(response, httptest.NewRequest(http.MethodGet, "/settings.html", nil))
+	redirectSettingsPage(response, httptest.NewRequest(http.MethodGet, "/security.html", nil))
 	if response.Code != http.StatusMovedPermanently {
-		t.Fatalf("legacy settings status = %d, want %d", response.Code, http.StatusMovedPermanently)
+		t.Fatalf("legacy security status = %d, want %d", response.Code, http.StatusMovedPermanently)
 	}
-	if location := response.Header().Get("Location"); location != "/security.html" {
-		t.Fatalf("legacy settings redirect location = %q, want /security.html", location)
+	if location := response.Header().Get("Location"); location != "/settings.html" {
+		t.Fatalf("legacy security redirect location = %q, want /settings.html", location)
 	}
 }
 
@@ -422,7 +422,7 @@ func TestOperatorManagementIsAdminOnlyAndRevokesDeletedSessions(t *testing.T) {
 		{"operator details API", s.listOperatorDetails},
 		{"operator lock API", s.setOperatorLock},
 		{"operator TOTP reset API", s.removeOperatorTOTP},
-		{"security page", s.serveSecurity},
+		{"settings page", s.serveSettings},
 		{"operators page", s.serveOperators},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -439,27 +439,27 @@ func TestOperatorManagementIsAdminOnlyAndRevokesDeletedSessions(t *testing.T) {
 	if operatorPage.Code != http.StatusOK {
 		t.Fatalf("operator secrets page status = %d", operatorPage.Code)
 	}
-	for _, path := range []string{"/security.html", "/operators.html"} {
+	for _, path := range []string{"/settings.html", "/operators.html"} {
 		if strings.Contains(operatorPage.Body.String(), `href="`+path+`"`) {
 			t.Fatalf("operator navigation includes the %s link", path)
 		}
 	}
 
-	adminSecurity := httptest.NewRecorder()
-	s.serveSecurity(adminSecurity, operatorRequestWithSession(http.MethodGet, "/security.html", "", "admin-session", true))
-	if adminSecurity.Code != http.StatusOK ||
-		!strings.Contains(adminSecurity.Body.String(), `id="enforceMTLS"`) ||
-		!strings.Contains(adminSecurity.Body.String(), `id="autoBlockLoginBruteforceIP"`) {
-		t.Fatalf("admin Security page status = %d, missing mTLS form", adminSecurity.Code)
+	adminSettings := httptest.NewRecorder()
+	s.serveSettings(adminSettings, operatorRequestWithSession(http.MethodGet, "/settings.html", "", "admin-session", true))
+	if adminSettings.Code != http.StatusOK ||
+		!strings.Contains(adminSettings.Body.String(), `id="enforceMTLS"`) ||
+		!strings.Contains(adminSettings.Body.String(), `id="autoBlockLoginBruteforceIP"`) {
+		t.Fatalf("admin Settings page status = %d, missing mTLS form", adminSettings.Code)
 	}
-	if !strings.Contains(adminSecurity.Body.String(), `id="fileLogging"`) {
-		t.Fatal("admin Security page is missing file logging setting")
+	if !strings.Contains(adminSettings.Body.String(), `id="fileLogging"`) {
+		t.Fatal("admin Settings page is missing file logging setting")
 	}
-	if !strings.Contains(adminSecurity.Body.String(), `id="disableAccessLog"`) {
-		t.Fatal("admin Security page is missing access logging setting")
+	if !strings.Contains(adminSettings.Body.String(), `id="disableAccessLog"`) {
+		t.Fatal("admin Settings page is missing access logging setting")
 	}
-	if strings.Contains(adminSecurity.Body.String(), `id="operatorForm"`) {
-		t.Fatal("Security page contains operator management")
+	if strings.Contains(adminSettings.Body.String(), `id="operatorForm"`) {
+		t.Fatal("Settings page contains operator management")
 	}
 
 	adminOperators := httptest.NewRecorder()

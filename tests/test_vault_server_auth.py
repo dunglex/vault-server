@@ -120,22 +120,22 @@ def main() -> None:
             "confirm dialog close and prevent accidental unload",
         )
         require(b">Cancel</button>" not in token_page, "remove cancel action")
-        status, security_page = server.client.request("GET", f"{server.https_url}/security.html")
-        assert_status(200, status, "open mTLS security page")
+        status, settings_page = server.client.request("GET", f"{server.https_url}/settings.html")
+        assert_status(200, status, "open mTLS settings page")
         require(
-            b'id="enforceMTLS"' in security_page
-            and b'id="enforceMFA"' in security_page
-            and b'id="autoBlockLoginBruteforceIP"' in security_page
-            and b'id="viewBlockedIPs"' in security_page
-            and b'id="blockedIPsDialog"' in security_page
-            and b"Unblock" in security_page
-            and b'id="autoRotate"' not in security_page,
-            "security settings and blocked IP dialog",
+            b'id="enforceMTLS"' in settings_page
+            and b'id="enforceMFA"' in settings_page
+            and b'id="autoBlockLoginBruteforceIP"' in settings_page
+            and b'id="viewBlockedIPs"' in settings_page
+            and b'id="blockedIPsDialog"' in settings_page
+            and b"Unblock" in settings_page
+            and b'id="autoRotate"' not in settings_page,
+            "settings and blocked IP dialog",
         )
-        require(b'id="logout"' not in security_page, "remove Logout from Security navigation")
-        require(b'id="operatorForm"' not in security_page, "keep operator management out of Security")
-        status, _ = server.client.request("GET", f"{server.https_url}/settings.html")
-        assert_status(200, status, "open Security through the legacy Settings URL")
+        require(b'id="logout"' not in settings_page, "remove Logout from Settings navigation")
+        require(b'id="operatorForm"' not in settings_page, "keep operator management out of Settings")
+        status, _ = server.client.request("GET", f"{server.https_url}/security.html")
+        assert_status(200, status, "open Settings through the legacy Security URL")
         status, operators_page = server.client.request("GET", f"{server.https_url}/operators.html")
         assert_status(200, status, "open operator management page")
         require(
@@ -310,16 +310,16 @@ def main() -> None:
             data={"enforce_mtls": True},
         )
         assert_status(403, status, "deny operator settings updates")
-        status, _ = operator_client.request("GET", f"{server.https_url}/security.html")
-        assert_status(403, status, "deny operator security page access")
         status, _ = operator_client.request("GET", f"{server.https_url}/settings.html")
-        assert_status(403, status, "deny operator access through legacy Settings URL")
+        assert_status(403, status, "deny operator settings page access")
+        status, _ = operator_client.request("GET", f"{server.https_url}/security.html")
+        assert_status(403, status, "deny operator access through legacy Security URL")
         status, _ = operator_client.request("GET", f"{server.https_url}/operators.html")
         assert_status(403, status, "deny operator management page access")
         status, operator_secrets = operator_client.request("GET", f"{server.https_url}/secrets.html")
         assert_status(200, status, "allow operator secrets page access")
         require(
-            b'href="/security.html"' not in operator_secrets and b'href="/operators.html"' not in operator_secrets,
+            b'href="/settings.html"' not in operator_secrets and b'href="/operators.html"' not in operator_secrets,
             "hide Admin navigation from operators",
         )
         status, _ = operator_client.request("GET", f"{server.https_url}/v1/tokens")
@@ -662,8 +662,8 @@ def main() -> None:
         assert_status(401, status, "reject a certificate paired with a different token")
         status, _ = server.client.request("GET", f"{server.https_url}/api/health")
         assert_status(200, status, "keep health checks available without mTLS")
-        status, _ = server.client.request("GET", f"{server.https_url}/security.html")
-        assert_status(200, status, "keep admin security page available without mTLS")
+        status, _ = server.client.request("GET", f"{server.https_url}/settings.html")
+        assert_status(200, status, "keep admin settings page available without mTLS")
         status, _ = server.client.json(
             "PUT",
             f"{server.https_url}/v1/settings",

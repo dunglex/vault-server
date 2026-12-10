@@ -42,10 +42,10 @@ Selecting Backup enables the `/backup.html` menu for scheduled backups,
 on-demand archives, and restoring server data archives.
 
 Extensions skipped during setup can be enabled later by an Admin from
-`/security.html`. Enabling is immediate and persists across restarts. Extensions
+`/settings.html`. Enabling is immediate and persists across restarts. Extensions
 cannot be disabled from the web interface once enabled.
 The app name defaults to **Vault Server**. Admins can change it from the
-Application settings section at `/security.html`; the name is used in page
+Application settings section at `/settings.html`; the name is used in page
 titles, navigation branding, login, and TOTP authenticator issuer labels.
 
 The initial account has the **Admin** role. The default installation is
@@ -65,7 +65,7 @@ audit views include only resources within their assigned engines, plus their
 own web secret-list events. Admins retain unrestricted audit access. Filtering
 uses the Operator's current engine grants at query time; audit records do not
 duplicate role or account-scope data.
-Operators cannot access `/security.html`,
+Operators cannot access `/settings.html`,
 `/v1/settings`, `/operators.html`, or operator-management endpoints.
 Admin accounts retain unrestricted web access. Admins assign one or more
 existing engines when creating an Operator and can change them later from
@@ -120,7 +120,7 @@ recovery code. TOTP secrets and recovery-code hashes are stored in the encrypted
 database: the main database for Admin accounts, and the optional operator
 database for Operator accounts.
 
-Admins can enable **Enforce MFA for all users** in `/security.html`; it is
+Admins can enable **Enforce MFA for all users** in `/settings.html`; it is
 disabled by default when no setting has been saved. Existing explicit settings
 are preserved across upgrades. Users without enrolled TOTP are restricted to their
 account page and MFA enrollment until setup is complete. LDAP-compatible login
@@ -405,7 +405,7 @@ Use managed API tokens through `X-Vault-Token` or the `Authorization: Bearer` he
 
 ## Mutual TLS
 
-The admin UI at `/security.html` provides a persistent switch:
+The admin UI at `/settings.html` provides a persistent switch:
 
 - **Enforce mutual TLS for Vault API clients** requires a valid managed
   certificate on `/api/...` requests. The certificate must be associated with

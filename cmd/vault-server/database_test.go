@@ -260,7 +260,7 @@ func TestAuthenticatedPagesShareAccountSecurityNavigation(t *testing.T) {
 		"secrets.gohtml",
 		"token.gohtml",
 		"audit.gohtml",
-		"security.gohtml",
+		"settings.gohtml",
 		"account.gohtml",
 	}
 	for _, name := range pages {
@@ -276,8 +276,8 @@ func TestAuthenticatedPagesShareAccountSecurityNavigation(t *testing.T) {
 			if !strings.Contains(html, `href="/account.html">Account</a>`) {
 				t.Errorf("%s Account button text is not Account", name)
 			}
-			if !strings.Contains(html, `href="/security.html"`) {
-				t.Errorf("%s is missing the Security link", name)
+			if !strings.Contains(html, `href="/settings.html"`) {
+				t.Errorf("%s is missing the Settings link", name)
 			}
 			navStart := strings.Index(html, "<nav")
 			if navStart < 0 {
@@ -349,7 +349,7 @@ func TestNotyfAssetsAreWiredIntoInteractivePages(t *testing.T) {
 		"login.gohtml",
 		"secret.gohtml",
 		"secrets.gohtml",
-		"security.gohtml",
+		"settings.gohtml",
 		"setup.gohtml",
 		"token.gohtml",
 	}
@@ -408,7 +408,7 @@ func TestPageTemplatesRenderStandalonePages(t *testing.T) {
 		{"secret.gohtml", []string{`id="paths"`, `id="secretPath"`, "secret-editor-layout", `class="secret-editor-heading"`, `id="secretBreadcrumb"`, `id="secretBreadcrumbItems"`, `id="versionControls"`, `id="versionSelect"`, `id="secretTabs"`, `id="secretTab"`, `id="metadataTab"`, `id="pathsTab"`, `id="historyTab"`, `id="secretPanel"`, `id="secretMetadataPanel"`, `id="delete" class="danger" hidden`, "document.getElementById('delete').hidden = true", "document.getElementById('delete').hidden = false", "role=\"tablist\"", "renderSecretMetadata", "selectSecretTab", "secretMountSelect.disabled = true", "secretPathInput.readOnly = true", `id="secretVersionHistory"`, `id="secretVersionHistoryRows"`, "Version history", "Created At", "secret-version-link", "versionIsUnreadable", "renderVersionHistory", "updateVersionHistorySelection", `id="secretAccessDetails"`, "Data API path", "Metadata API path", `id="secretCLIPath"`, `id="secretAPIPath"`, `id="secretMetadataAPIPath"`, `id="secretCLICommand"`, `id="secretAPICurlCommand"`, "renderSecretAccessDetails", "(current)", "loadSecretVersion", "window.vaultNotify.error", "window.vaultNotify.info", "window.vaultNotify.success", "window.vaultTimezone", "renderBreadcrumb", `id="convert-format"`, `id="convert-case"`, "parseDotenv", "validateEditorData", "Duplicate dotenv key", ".slice(0, 10)", "location.assign('/secrets.html?mount='"}},
 		{"secrets.gohtml", []string{`class="panel secret-browser-panel"`, `id="openCreateSecret"`, `id="createSecretDialog"`, `id="createSecretForm"`, `id="createSecretMount"`, `id="createSecretPath"`, `id="createSecretData"`, `options:{cas:0}`, `id="secret-summary"`, `id="secret-list"`, `id="secret-groups"`, `id="secret-search"`, `class="secret-search-icon"`, `id="clear-secret-search"`, "Search secret path", "secret-list-link", "secret-empty-state", "/v1/secrets-browser", "all:'true'", "params.set('group', selectedGroup)", "params.set('q', searchQuery)"}},
 		{"token.gohtml", []string{`id="tokens"`, `className = 'token-empty-state'`, "No API tokens yet", "Add your first token", `id="openCreateToken"`, `id="createTokenDialog"`, `id="createToken"`, `id="closeCreateToken"`, `id="finishCreateToken"`, `id="tokenMounts"`, `<select id="tokenLifetimeDays" name="expires_in_days" required>`, `<option value="30" selected>30 days</option>`, `<option value="60">60 days</option>`, `<option value="90">90 days</option>`, `<option value="180">180 days</option>`, `<option value="365">365 days</option>`, `id="editTokenMounts"`, `id="tokenCopyPanel"`, `id="copyToken"`, "downloadClientCert", "downloadClientKey", "const active = state === 'active';", "if (active)", "token-actions", "Sample vault-backup command", `id="sampleCommand"`, "window.vaultConfirm", "addEventListener('beforeunload'", "async function refreshTokens()"}},
-		{"security.gohtml", []string{`id="settingsForm"`, `id="extensionsForm"`, `id="saveExtensions"`, `Enable app extensions permanently`, `id="enableOperatorsExtension"`, `id="enableBackupExtension"`, `id="enforceMTLS"`, `id="autoBlockLoginBruteforceIP"`, `id="fileLogging"`, `id="viewBlockedIPs"`, `id="blockedIPsDialog"`}},
+		{"settings.gohtml", []string{`id="settingsForm"`, `id="appSettingsForm"`, `id="extensionsForm"`, `id="saveExtensions"`, `Enable app extensions permanently`, `id="enableOperatorsExtension"`, `id="enableBackupExtension"`, `id="enforceMTLS"`, `id="autoBlockLoginBruteforceIP"`, `id="fileLogging"`, `id="viewBlockedIPs"`, `id="blockedIPsDialog"`}},
 		{"account.gohtml", []string{`id="totpSetupPanel"`, `id="openTOTPSetup"`, `>Setup 2FA</button>`, `<dialog id="totpSetupDialog"`, `id="closeTOTPSetup"`, `id="setupTOTP"`, `id="totpQRCode"`, `id="enableForm"`, `id="totpEnabledPanel"`, `id="openRecoveryCodesDialog"`, `<dialog id="recoveryCodesDialog"`, `id="regenerateRecoveryCodesForm"`, `<dialog id="disableTOTPDialog"`, `id="openDisableTOTPDialog"`, `id="timezoneForm"`, `id="accountTimezone"`, "/v1/account/timezone", `<dialog id="passwordDialog"`, `id="passwordForm"`, `id="currentPassword"`, `id="newPassword"`, `id="repeatNewPassword"`, "/v1/account/totp/recovery-codes", "/v1/account/password", "/qrcode.js", "/v1/account/totp"}},
 		{"audit.gohtml", []string{`id="events"`, `id="auditDetailDialog"`, `id="auditDetailResource"`, `id="auditDetailText"`, `id="auditDetailTokenName"`, `href="/audits.html"`, "/v1/audit", "create_token", "update_token_mounts", "update_operator_mounts", "revoke_token", "issue_certificate", "rotate_certificate", "update_settings", "block_login_ip", "unblock_login_ip", "server_backup", ">started</option>", "async function refresh()", "openAuditDetail(event)", "row.className = 'audit-event-row'"}},
 		{"401.gohtml", []string{"401", "Go to login"}},
@@ -462,7 +462,7 @@ func TestPageTemplatesRenderStandalonePages(t *testing.T) {
 			}
 			switch test.name {
 			case "login.gohtml", "secret.gohtml", "secrets.gohtml", "token.gohtml",
-				"security.gohtml", "account.gohtml", "audit.gohtml":
+				"settings.gohtml", "account.gohtml", "audit.gohtml":
 				if !strings.Contains(output.String(), `<h1 class="brand"><a href="/">Vault Server</a></h1>`) {
 					t.Errorf("%s brand heading does not link to the root page", test.name)
 				}

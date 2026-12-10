@@ -16,7 +16,7 @@ func TestRenderPageIncludesAvailableAdminNavigation(t *testing.T) {
 		`href="/mounts.html"`,
 		`href="/operators.html"`,
 		`href="/backup.html"`,
-		`href="/security.html"`,
+		`href="/settings.html"`,
 		`href="/tokens.html"`,
 	} {
 		if !strings.Contains(page.String(), marker) {

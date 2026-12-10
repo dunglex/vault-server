@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Security - {{appName .AppName}}</title>
+  <title>Settings - {{appName .AppName}}</title>
   <link rel="stylesheet" href="/normalize.css">
   <link rel="stylesheet" href="/miligram.css">
   <link rel="stylesheet" href="/notyf.css">
@@ -13,7 +13,7 @@
 <main class="app-shell">
   <header class="app-header">
     <h1 class="brand"><a href="/">{{appName .AppName}}</a></h1>
-    <nav class="app-nav" aria-label="Security navigation">
+    <nav class="app-nav" aria-label="Settings navigation">
       <button class="app-nav-toggle" type="button" aria-label="Open navigation menu" aria-expanded="false" aria-controls="app-nav-links">
         <svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24">
           <path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2"></path>
@@ -26,7 +26,7 @@
         <a class="button button-outline" href="/audits.html">Audit</a>
         {{if and .IsAdmin .HasOperators}}<a class="button button-outline" href="/operators.html">Operators</a>{{end}}
         {{if and .IsAdmin .HasBackup}}<a class="button button-outline" href="/backup.html">Backup</a>{{end}}
-        <a class="button" aria-current="page" href="/security.html">Security</a>
+        <a class="button" aria-current="page" href="/settings.html">Settings</a>
         <a class="button button-outline" href="/account.html">Account</a>
       </div>
     </nav>

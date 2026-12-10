@@ -356,7 +356,7 @@ func TestMiddlewareServesMaintenanceBeforeDatabaseGuards(t *testing.T) {
 		t.Fatal("request reached application handler during maintenance")
 	}))
 	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, httptest.NewRequest("GET", "https://vault.example/security.html", nil))
+	handler.ServeHTTP(response, httptest.NewRequest("GET", "https://vault.example/settings.html", nil))
 	if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "under maintenance") {
 		t.Fatalf("middleware maintenance response = %d, %q", response.Code, response.Body.String())
 	}

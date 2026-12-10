@@ -563,11 +563,12 @@ func main() {
 	for _, path := range []string{"/tokens", "/tokens.html"} {
 		mux.HandleFunc("GET "+path, s.serveTokens)
 	}
-	for _, path := range []string{"/security", "/security.html"} {
-		mux.HandleFunc("GET "+path, s.serveSecurity)
+	for _, path := range []string{"/settings", "/settings.html"} {
+		mux.HandleFunc("GET "+path, s.serveSettings)
 	}
-	mux.HandleFunc("GET /settings", redirectSecurityPage)
-	mux.HandleFunc("GET /settings.html", redirectSecurityPage)
+	for _, path := range []string{"/security", "/security.html"} {
+		mux.HandleFunc("GET "+path, redirectSettingsPage)
+	}
 	for _, path := range []string{"/operators", "/operators.html"} {
 		mux.HandleFunc("GET "+path, s.serveOperators)
 	}
@@ -3077,12 +3078,12 @@ func (s *server) serveAccount(w http.ResponseWriter, r *http.Request) {
 	s.serveProtectedPage(w, r, "account.gohtml")
 }
 
-func redirectSecurityPage(w http.ResponseWriter, r *http.Request) {
-	http.Redirect(w, r, "/security.html", http.StatusMovedPermanently)
+func redirectSettingsPage(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "/settings.html", http.StatusMovedPermanently)
 }
 
-func (s *server) serveSecurity(w http.ResponseWriter, r *http.Request) {
-	s.serveAdminProtectedPage(w, r, "security.gohtml")
+func (s *server) serveSettings(w http.ResponseWriter, r *http.Request) {
+	s.serveAdminProtectedPage(w, r, "settings.gohtml")
 }
 
 func (s *server) serveBackup(w http.ResponseWriter, r *http.Request) {

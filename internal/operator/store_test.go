@@ -25,7 +25,7 @@ func TestRenderPageIncludesOperatorManagementControls(t *testing.T) {
 		"/v1/operators",
 		`href="/operators.html"`,
 		`href="/mounts.html"`,
-		`href="/security.html"`,
+		`href="/settings.html"`,
 		`href="/tokens.html"`,
 	} {
 		if !strings.Contains(page.String(), marker) {
