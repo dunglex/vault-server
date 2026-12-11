@@ -38,30 +38,10 @@
   </section>
 
   <section id="phase3" hidden>
-    <h2>Create administrator account</h2>
-    <form id="adminForm">
+    <h2>Application settings</h2>
+    <form id="applicationSettingsForm">
       <label>App name<input name="app_name" value="{{appName .AppName}}" maxlength="64" required></label>
-      <label>Admin username<input name="username" autocomplete="username" required></label>
-      <label>Password<input name="password" type="password" autocomplete="new-password" minlength="12" required></label>
-      <label>Confirm password<input name="password_confirmation" type="password" autocomplete="new-password" minlength="12" required></label>
-      <button type="submit">Continue to extensions</button>
-    </form>
-  </section>
-
-  <section id="phase4" hidden>
-    <h2>App extensions</h2>
-    <p>Choose optional features for this {{appName .AppName}}.</p>
-    <form id="extensionsForm">
-      <label class="setting-option">
-        <input id="enableOperators" name="enable_operators" type="checkbox">
-        Enable Operators
-      </label>
-      <p class="muted">Create and manage operator accounts with restricted secret path access.</p>
-      <label class="setting-option">
-        <input id="enableBackup" name="enable_backup" type="checkbox">
-        Enable Backup
-      </label>
-      <p class="muted">Add server backup and restore tools for encrypted application data.</p>
+      <p class="muted">Displayed in page titles, navigation, login, and authenticator setup.</p>
       <label>Audit database separation
         <select id="auditPeriod" name="audit_period">
           <option value="year" selected>One database per year</option>
@@ -73,12 +53,40 @@
         </select>
       </label>
       <p class="muted">Controls both audit recording and database file rotation. Shorter periods limit integrity verification work per file.</p>
+      <button type="submit">Continue to administrator setup</button>
+    </form>
+  </section>
+
+  <section id="phase4" hidden>
+    <h2>Create administrator account</h2>
+    <form id="adminForm">
+      <label>Admin username<input name="username" autocomplete="username" required></label>
+      <label>Password<input name="password" type="password" autocomplete="new-password" minlength="12" required></label>
+      <label>Confirm password<input name="password_confirmation" type="password" autocomplete="new-password" minlength="12" required></label>
+      <button type="submit">Continue to extensions</button>
+    </form>
+  </section>
+
+  <section id="phase5" hidden>
+    <h2>App extensions</h2>
+    <p>Choose optional features for this application.</p>
+    <form id="extensionsForm">
+      <label class="setting-option">
+        <input id="enableOperators" name="enable_operators" type="checkbox">
+        Enable Operators
+      </label>
+      <p class="muted">Create and manage operator accounts with restricted secret path access.</p>
+      <label class="setting-option">
+        <input id="enableBackup" name="enable_backup" type="checkbox">
+        Enable Backup
+      </label>
+      <p class="muted">Add server backup and restore tools for encrypted application data.</p>
       <button type="submit">Enable selected extensions</button>
       <button id="skipExtensions" type="button" class="button button-outline">Skip for now</button>
     </form>
   </section>
 
-  <section id="phase5" role="status" hidden>
+  <section id="phase6" role="status" hidden>
     <h2>Setup complete</h2>
     <p>Redirecting to login…</p>
     <p><a id="loginLink" href="/login.html">Continue to login</a></p>
@@ -90,7 +98,8 @@
 <script>
 const setupKey = document.getElementById('setupKey');
 const errorBox = document.getElementById('setupError');
-const phases = [1, 2, 3, 4, 5].map(number => document.getElementById(`phase${number}`));
+const phases = [1, 2, 3, 4, 5, 6].map(number => document.getElementById(`phase${number}`));
+let pendingApplicationSettings = null;
 let pendingAdmin = null;
 
 function showPhase(number) {
@@ -148,19 +157,29 @@ document.getElementById('adminForm').addEventListener('submit', async event => {
     return;
   }
   pendingAdmin = values;
+  showPhase(5);
+});
+
+document.getElementById('applicationSettingsForm').addEventListener('submit', event => {
+  event.preventDefault();
+  errorBox.textContent = '';
+  pendingApplicationSettings = Object.fromEntries(new FormData(event.currentTarget));
   showPhase(4);
 });
 
-async function completeSetup(enableOperators, enableBackup, auditPeriod) {
-  if (!pendingAdmin) return;
-  pendingAdmin.setup_key = setupKey.value;
-  pendingAdmin.enable_operators = enableOperators;
-  pendingAdmin.enable_backup = enableBackup;
-  pendingAdmin.audit_period = auditPeriod;
+async function completeSetup(enableOperators, enableBackup) {
+  if (!pendingApplicationSettings || !pendingAdmin) return;
+  const setup = {
+    ...pendingApplicationSettings,
+    ...pendingAdmin,
+    setup_key: setupKey.value,
+    enable_operators: enableOperators,
+    enable_backup: enableBackup
+  };
   try {
-    const result = await postJSON('/v1/setup', pendingAdmin);
+    const result = await postJSON('/v1/setup', setup);
     document.getElementById('loginLink').href = result.redirect_url;
-    showPhase(5);
+    showPhase(6);
     window.setTimeout(() => location.assign(result.redirect_url), 1500);
   } catch (error) {
     errorBox.textContent = error.message;
@@ -172,16 +191,11 @@ document.getElementById('extensionsForm').addEventListener('submit', async event
   errorBox.textContent = '';
   await completeSetup(
     document.getElementById('enableOperators').checked,
-    document.getElementById('enableBackup').checked,
-    document.getElementById('auditPeriod').value
+    document.getElementById('enableBackup').checked
   );
 });
 
-document.getElementById('skipExtensions').addEventListener('click', () => completeSetup(
-  false,
-  false,
-  document.getElementById('auditPeriod').value
-));
+document.getElementById('skipExtensions').addEventListener('click', () => completeSetup(false, false));
 </script>
 </body>
 </html>

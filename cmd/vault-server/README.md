@@ -27,9 +27,10 @@ The startup script uses `data/vault.db`, `data/vault.db.key`, and `data/vault-se
 
 An unconfigured server allows initial administrator setup for 20 minutes. The setup window is stored in the database, so restarting the server does not reset it. After expiry, the setup page returns `423 Locked` until an administrator resets the unconfigured server's database state.
 
-First-run setup has five phases: validate the setup key, optionally configure
-domains and the server certificate, choose the app name and create the Admin
-account, select optional app extensions, and continue to the login page.
+First-run setup has six phases: validate the setup key, optionally configure
+domains and the server certificate, choose the app name and audit retention
+period, create the Admin account, select optional app extensions, and continue
+to the login page.
 Skipping domain configuration
 keeps the current domain and certificate settings. When Operators is selected,
 setup initializes its encrypted operator database at the default
@@ -42,7 +43,9 @@ Selecting Backup enables the `/backup.html` menu for scheduled backups,
 on-demand archives, and restoring server data archives.
 During setup, audit storage can be disabled or separated by UTC day, ISO week,
 month, quarter, or year. The default remains one encrypted database per year.
-The choice is persisted and cannot be changed from the settings page.
+The choice is persisted and cannot be changed from the settings page. The app
+name and audit period are configured together on the Application settings
+page, separately from administrator credentials and optional extensions.
 
 Extensions skipped during setup can be enabled later by an Admin from
 `/settings.html`. Enabling is immediate and persists across restarts. Extensions
