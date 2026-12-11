@@ -2832,7 +2832,7 @@ func (s *server) listAuditEvents(w http.ResponseWriter, r *http.Request) {
 	var result map[string]any
 	err = s.auditStore.withPartition(partition, func(db *sql.DB) error {
 		var queryErr error
-		result, queryErr = queryAuditEvents(db, partition, where, args, limit, offset)
+		result, queryErr = queryAuditEvents(db, partition, where, args, limit, offset, access.unrestricted)
 		return queryErr
 	})
 	if err != nil {
@@ -2937,12 +2937,26 @@ func (s *server) addAuditTokenNames(result map[string]any, actor string, unrestr
 	return nil
 }
 
-func queryAuditEvents(db *sql.DB, partition string, where string, args []any, limit, offset int) (map[string]any, error) {
-	var total int
-	if err := db.QueryRow("SELECT COUNT(*) FROM audit_events WHERE "+where, args...).Scan(&total); err != nil {
-		return nil, fmt.Errorf("count audit events: %w", err)
+func queryAuditEvents(
+	db *sql.DB,
+	partition string,
+	where string,
+	args []any,
+	limit int,
+	offset int,
+	countTotal bool,
+) (map[string]any, error) {
+	total := 0
+	if countTotal {
+		if err := db.QueryRow("SELECT COUNT(*) FROM audit_events WHERE "+where, args...).Scan(&total); err != nil {
+			return nil, fmt.Errorf("count audit events: %w", err)
+		}
 	}
-	queryArgs := append(append([]any{}, args...), limit, offset)
+	fetchLimit := limit
+	if !countTotal {
+		fetchLimit++
+	}
+	queryArgs := append(append([]any{}, args...), fetchLimit, offset)
 	rows, err := db.Query(`
 		SELECT id, created_at, action, outcome, actor, client_ip, source, resource, detail
 		FROM audit_events
@@ -2976,12 +2990,21 @@ func queryAuditEvents(db *sql.DB, partition string, where string, args []any, li
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read audit events: %w", err)
 	}
+	hasMore := false
+	if !countTotal && len(events) > limit {
+		hasMore = true
+		events = events[:limit]
+		total = offset + len(events) + 1
+	} else if !countTotal {
+		total = offset + len(events)
+	}
 	result := map[string]any{
 		"partition": partition,
 		"events":    events,
 		"total":     total,
 		"limit":     limit,
 		"offset":    offset,
+		"has_more":  hasMore,
 	}
 	if year, err := strconv.Atoi(partition); err == nil && len(partition) == 4 {
 		result["year"] = year
@@ -2993,26 +3016,30 @@ func auditResourceScopeFilter(access secretMountAccess, actor string) (string, [
 	if access.unrestricted {
 		return "", nil
 	}
-	return `(
-		EXISTS (
-			SELECT 1
-			FROM json_each(?) AS scope
-			WHERE audit_events.resource = scope.value
-			   OR substr(audit_events.resource, 1, length(scope.value) + 1) = scope.value || '/'
-			   OR substr(scope.value, 1, length(audit_events.resource) + 1) = audit_events.resource || '/'
-		)
-		OR (
+	conditions := []string{
+		`(
 			audit_events.action = 'list'
 			AND audit_events.source = 'api'
 			AND audit_events.resource = ''
-		)
-		OR (
+		)`,
+		`(
 			audit_events.action = 'list'
 			AND audit_events.source = 'web'
 			AND audit_events.resource = '*'
 			AND audit_events.actor = ?
-		)
-	)`, []any{access.encoded, actor}
+		)`,
+		`audit_events.actor = ?`,
+	}
+	args := []any{actor, actor}
+	for _, mount := range access.mounts {
+		conditions = append(conditions, `(
+			audit_events.resource = ?
+			OR substr(audit_events.resource, 1, length(?) + 1) = ? || '/'
+			OR substr(?, 1, length(audit_events.resource) + 1) = audit_events.resource || '/'
+		)`)
+		args = append(args, mount, mount, mount, mount)
+	}
+	return "(" + strings.Join(conditions, " OR ") + ")", args
 }
 
 func (s *server) listAuditYears(w http.ResponseWriter, r *http.Request) {

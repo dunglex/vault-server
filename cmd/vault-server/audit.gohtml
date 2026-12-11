@@ -174,9 +174,11 @@ async function refresh() {
         }
       });
     }
-    document.getElementById('summary').textContent = `${result.total} event${result.total === 1 ? '' : 's'}; showing ${result.events.length}`;
+    document.getElementById('summary').textContent = result.has_more
+      ? `Showing ${offset + 1}-${offset + result.events.length}; more events available`
+      : `${result.total} event${result.total === 1 ? '' : 's'}; showing ${result.events.length}`;
     document.getElementById('previous').disabled = offset === 0;
-    document.getElementById('next').disabled = offset + result.events.length >= result.total;
+    document.getElementById('next').disabled = !result.has_more && offset + result.events.length >= result.total;
     errorBox.textContent = '';
   } catch (error) {
     errorBox.textContent = error.message;

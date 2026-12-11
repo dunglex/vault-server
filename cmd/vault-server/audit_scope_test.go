@@ -56,6 +56,8 @@ func TestOperatorAuditEventsAreFilteredBySecretMounts(t *testing.T) {
 		{"list", "api-token:abc123", "api", ""},
 		{"list", "scoped-operator", "web", "*"},
 		{"list", "other-operator", "web", "*"},
+		{"login", "scoped-operator", "web", ""},
+		{"change_password", "scoped-operator", "web", "account:scoped-operator"},
 		{"login", "other-operator", "web", ""},
 	}
 	for _, event := range events {
@@ -86,8 +88,8 @@ func TestOperatorAuditEventsAreFilteredBySecretMounts(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Total != 4 || len(result.Events) != 4 {
-		t.Fatalf("operator audit total/events = %d/%d, want 4/4: %s", result.Total, len(result.Events), response.Body.String())
+	if result.Total != 6 || len(result.Events) != 6 {
+		t.Fatalf("operator audit total/events = %d/%d, want 6/6: %s", result.Total, len(result.Events), response.Body.String())
 	}
 	visibleResources := map[string]bool{}
 	for _, event := range result.Events {
@@ -100,6 +102,15 @@ func TestOperatorAuditEventsAreFilteredBySecretMounts(t *testing.T) {
 		for _, event := range result.Events {
 			if strings.HasPrefix(event.Resource, "kv/") && event.Engine != "kv" {
 				t.Errorf("resource %q engine = %q, want kv", event.Resource, event.Engine)
+			}
+		}
+		visibleActions := make(map[string]bool)
+		for _, event := range result.Events {
+			visibleActions[event.Action] = true
+		}
+		for _, action := range []string{"login", "change_password"} {
+			if !visibleActions[action] {
+				t.Errorf("operator audit omitted own action %q", action)
 			}
 		}
 	}
