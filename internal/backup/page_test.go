@@ -70,6 +70,7 @@ func TestBackupActionsAreInServerBackupsHeader(t *testing.T) {
 	if err := RenderPageWithOptions(&page, false); err != nil {
 		t.Fatal(err)
 	}
+
 	rendered := page.String()
 	header := strings.Index(rendered, `<h2 class="section-label">Server backups</h2>`)
 	table := strings.Index(rendered, `<table>`)
@@ -86,8 +87,27 @@ func TestBackupActionsAreInServerBackupsHeader(t *testing.T) {
 			t.Errorf("%s is not in the server backups header", action)
 		}
 	}
+
 	if strings.Contains(rendered, `<h2 class="section-label">Scheduled backup</h2>`) ||
 		strings.Contains(rendered, `<h2 class="section-label">S3 copy</h2>`) {
 		t.Error("scheduled backup and S3 copy sections should be removed")
+	}
+}
+
+func TestRenderPageIncludesDatabaseVerification(t *testing.T) {
+	var page bytes.Buffer
+	if err := RenderPageWithOptions(&page, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, marker := range []string{
+		`<h2 class="section-label">Database integrity</h2>`,
+		`/v1/backup/databases`,
+		`/v1/backup/verify-database`,
+		`id="databaseVerificationResults"`,
+		`button.textContent = 'Verify';`,
+	} {
+		if !strings.Contains(page.String(), marker) {
+			t.Errorf("backup page missing %q", marker)
+		}
 	}
 }

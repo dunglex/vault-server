@@ -78,6 +78,7 @@ func TestOperatorAuditEventsAreFilteredBySecretMounts(t *testing.T) {
 		Events []struct {
 			Action   string `json:"action"`
 			Actor    string `json:"actor"`
+			Engine   string `json:"engine"`
 			Resource string `json:"resource"`
 		} `json:"events"`
 		Total int `json:"total"`
@@ -95,6 +96,11 @@ func TestOperatorAuditEventsAreFilteredBySecretMounts(t *testing.T) {
 	for _, resource := range []string{"kv/team-a/database", "", "*"} {
 		if !visibleResources[resource] {
 			t.Errorf("operator audit omitted allowed resource %q", resource)
+		}
+		for _, event := range result.Events {
+			if strings.HasPrefix(event.Resource, "kv/") && event.Engine != "kv" {
+				t.Errorf("resource %q engine = %q, want kv", event.Resource, event.Engine)
+			}
 		}
 	}
 
@@ -135,7 +141,7 @@ func TestOperatorAuditEventsAreFilteredBySecretMounts(t *testing.T) {
 	}
 }
 
-func TestOperatorAuditRequiresSecuritySetting(t *testing.T) {
+func TestOperatorAuditUsesEngineScopeByDefault(t *testing.T) {
 	s := newOperatorTestServer(t)
 	mounts, err := encodeSecretMounts([]string{"kv"})
 	if err != nil {
@@ -168,45 +174,23 @@ func TestOperatorAuditRequiresSecuritySetting(t *testing.T) {
 
 	settingsResponse := httptest.NewRecorder()
 	s.getSettings(settingsResponse, operatorRequestWithSession(http.MethodGet, "/v1/settings", "", "admin-session", true))
-	if settingsResponse.Code != http.StatusOK || !strings.Contains(settingsResponse.Body.String(), `"allow_operator_audit":false`) {
-		t.Fatalf("default operator audit setting = %d, body %s", settingsResponse.Code, settingsResponse.Body.String())
+	if settingsResponse.Code != http.StatusOK || !strings.Contains(settingsResponse.Body.String(), `"allow_operator_audit":true`) {
+		t.Fatalf("operator audit setting = %d, body %s", settingsResponse.Code, settingsResponse.Body.String())
 	}
 
 	operatorRequest := func(path string) *http.Request {
 		return operatorRequestWithSession(http.MethodGet, path, "", "audit-operator-session", true)
 	}
-	for _, test := range []struct {
-		name    string
-		handler http.HandlerFunc
-		path    string
-	}{
-		{"audit events API", s.listAuditEvents, "/v1/audit"},
-		{"audit years API", s.listAuditYears, "/v1/audit/years"},
-		{"audit page", s.serveAudit, "/audits.html"},
-	} {
-		response := httptest.NewRecorder()
-		test.handler.ServeHTTP(response, operatorRequest(test.path))
-		if response.Code != http.StatusForbidden {
-			t.Errorf("%s status = %d, want %d; body %s", test.name, response.Code, http.StatusForbidden, response.Body.String())
-		}
+	auditPage := httptest.NewRecorder()
+	s.serveAudit(auditPage, operatorRequest("/audits.html"))
+	if auditPage.Code != http.StatusOK {
+		t.Fatalf("audit page should remain visible to operators: status %d, body %s", auditPage.Code, auditPage.Body.String())
 	}
 
 	secretsPage := httptest.NewRecorder()
 	s.serveProtectedPage(secretsPage, operatorRequest("/secrets.html"), "secrets.gohtml")
-	if secretsPage.Code != http.StatusOK || strings.Contains(secretsPage.Body.String(), `href="/audits.html"`) {
-		t.Fatalf("audit link should be hidden before enabling: status %d, body contains link=%t", secretsPage.Code, strings.Contains(secretsPage.Body.String(), `href="/audits.html"`))
-	}
-
-	enableResponse := httptest.NewRecorder()
-	s.updateSettings(enableResponse, operatorRequestWithSession(
-		http.MethodPut,
-		"/v1/settings",
-		`{"allow_operator_audit":true}`,
-		"admin-session",
-		true,
-	))
-	if enableResponse.Code != http.StatusOK || !strings.Contains(enableResponse.Body.String(), `"allow_operator_audit":true`) {
-		t.Fatalf("enable operator audit = %d, body %s", enableResponse.Code, enableResponse.Body.String())
+	if secretsPage.Code != http.StatusOK || !strings.Contains(secretsPage.Body.String(), `href="/audits.html"`) {
+		t.Fatalf("audit link should be visible: status %d, body contains link=%t", secretsPage.Code, strings.Contains(secretsPage.Body.String(), `href="/audits.html"`))
 	}
 
 	for _, test := range []struct {
@@ -232,7 +216,7 @@ func TestOperatorAuditRequiresSecuritySetting(t *testing.T) {
 	}
 }
 
-func TestOperatorAuditSettingIsVisibleOnlyWhenExtensionIsEnabled(t *testing.T) {
+func TestOperatorAuditInformationFollowsExtensionAvailability(t *testing.T) {
 	s := newOperatorTestServer(t)
 	renderSecurity := func() *httptest.ResponseRecorder {
 		response := httptest.NewRecorder()
@@ -247,14 +231,14 @@ func TestOperatorAuditSettingIsVisibleOnlyWhenExtensionIsEnabled(t *testing.T) {
 	}
 
 	enabled := renderSecurity()
-	if enabled.Code != http.StatusOK || !strings.Contains(enabled.Body.String(), "Allow Operator to audit") {
-		t.Fatalf("operator audit setting should be visible with extension enabled: status %d, body %s", enabled.Code, enabled.Body.String())
+	if enabled.Code != http.StatusOK || !strings.Contains(enabled.Body.String(), "Operators can view audit events within their assigned engines") {
+		t.Fatalf("operator audit scope should be described with extension enabled: status %d, body %s", enabled.Code, enabled.Body.String())
 	}
 
 	s.operatorDB = nil
 	disabled := renderSecurity()
-	if disabled.Code != http.StatusOK || strings.Contains(disabled.Body.String(), "Allow Operator to audit") {
-		t.Fatalf("operator audit setting should be hidden without extension: status %d, body %s", disabled.Code, disabled.Body.String())
+	if disabled.Code != http.StatusOK || strings.Contains(disabled.Body.String(), "Operators can view audit events within their assigned engines") {
+		t.Fatalf("operator audit scope should be hidden without extension: status %d, body %s", disabled.Code, disabled.Body.String())
 	}
 
 	update := httptest.NewRecorder()

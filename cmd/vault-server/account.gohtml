@@ -82,7 +82,7 @@
         {{if .IsAdmin}}<a class="button button-outline" href="/mounts.html">Engines</a>{{end}}
         <a class="button button-outline" href="/secrets.html">Secrets</a>
         {{if .IsAdmin}}<a class="button button-outline" href="/tokens.html">API</a>{{end}}
-        {{if or .IsAdmin .AllowOperatorAudit}}<a class="button button-outline" href="/audits.html">Audit</a>{{end}}
+        <a class="button button-outline" href="/audits.html">Audit</a>
         {{if and .IsAdmin .HasOperators}}<a class="button button-outline" href="/operators.html">Operators</a>{{end}}
         {{if and .IsAdmin .HasBackup}}<a class="button button-outline" href="/backup.html">Backup</a>{{end}}
         {{if .IsAdmin}}<a class="button button-outline" href="/settings.html">Settings</a>{{end}}

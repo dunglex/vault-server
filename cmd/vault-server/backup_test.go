@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -187,6 +188,76 @@ func TestListServerBackupsRequiresAdminAndReturnsMetadata(t *testing.T) {
 		body.Backups[0].APITokens == nil || *body.Backups[0].APITokens != 3 ||
 		body.Backups[0].SizeBytes <= 0 {
 		t.Fatalf("listed backups = %+v", body.Backups)
+	}
+}
+
+func TestDatabaseVerificationListsAndVerifiesOneTarget(t *testing.T) {
+	s := newOperatorTestServer(t)
+	s.backupEnabled = true
+
+	listResponse := httptest.NewRecorder()
+	s.listDatabasesForVerification(listResponse, operatorRequestWithSession(
+		http.MethodGet, "/v1/backup/databases", "", "admin-session", false,
+	))
+	if listResponse.Code != http.StatusOK {
+		t.Fatalf("list verification databases = %d, body %s", listResponse.Code, listResponse.Body.String())
+	}
+	var listed struct {
+		Databases []databaseVerificationTarget `json:"databases"`
+	}
+	if err := json.Unmarshal(listResponse.Body.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	seen := make(map[string]bool)
+	for _, database := range listed.Databases {
+		seen[database.Database] = true
+	}
+	for _, database := range []string{"application", "secrets", "operator"} {
+		if !seen[database] {
+			t.Errorf("verification database list omitted %q: %+v", database, listed.Databases)
+		}
+	}
+
+	request := operatorRequestWithSession(
+		http.MethodPost,
+		"/v1/backup/verify-database",
+		`{"database":"application"}`,
+		"admin-session",
+		false,
+	)
+	request.TLS = &tls.ConnectionState{}
+	verifyResponse := httptest.NewRecorder()
+	s.verifyDatabase(verifyResponse, request)
+	if verifyResponse.Code != http.StatusAccepted {
+		t.Fatalf("verify one database = %d, body %s", verifyResponse.Code, verifyResponse.Body.String())
+	}
+	var job databaseVerificationJob
+	if err := json.Unmarshal(verifyResponse.Body.Bytes(), &job); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(time.Second); job.Status != "completed" && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+		s.verificationMu.Lock()
+		snapshot := *s.verificationJobs[job.ID]
+		s.verificationMu.Unlock()
+		job = snapshot
+	}
+	if job.Result == nil || !job.Result.Valid {
+		t.Fatalf("application verification job = %+v", job)
+	}
+
+	request = operatorRequestWithSession(
+		http.MethodPost,
+		"/v1/backup/verify-database",
+		`{"database":"unknown"}`,
+		"admin-session",
+		false,
+	)
+	request.TLS = &tls.ConnectionState{}
+	verifyResponse = httptest.NewRecorder()
+	s.verifyDatabase(verifyResponse, request)
+	if verifyResponse.Code != http.StatusBadRequest {
+		t.Fatalf("invalid verification target = %d, body %s", verifyResponse.Code, verifyResponse.Body.String())
 	}
 }
 

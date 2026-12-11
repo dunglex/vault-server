@@ -87,13 +87,7 @@
         Disable HTTP access logging
       </label>
       <p class="muted">When enabled, request access lines are omitted from standard output and log files. Server errors and security audit events are unaffected. This is disabled by default.</p>
-      {{if .HasOperators}}
-      <label class="setting-option">
-        <input id="allowOperatorAudit" type="checkbox">
-        Allow Operator to audit
-      </label>
-      <p class="muted">When enabled, Operators can view audit events within their assigned engines. This is disabled by default.</p>
-      {{end}}
+      {{if .HasOperators}}<p class="muted">Operators can view audit events within their assigned engines.</p>{{end}}
       <label class="setting-option">
         <input id="autoBlockLoginBruteforceIP" type="checkbox">
         Auto block login bruteforce IP
@@ -152,8 +146,6 @@ async function loadSettings() {
     document.getElementById('enforceMFA').checked = settings.enforce_mfa;
     document.getElementById('fileLogging').checked = settings.file_logging;
     document.getElementById('disableAccessLog').checked = settings.disable_access_log;
-    const allowOperatorAudit = document.getElementById('allowOperatorAudit');
-    if (allowOperatorAudit) allowOperatorAudit.checked = settings.allow_operator_audit;
     const operatorsExtension = document.getElementById('enableOperatorsExtension');
     operatorsExtension.checked = settings.operators_extension_enabled;
     operatorsExtension.disabled = settings.operators_extension_enabled;
@@ -201,8 +193,6 @@ document.getElementById('settingsForm').addEventListener('submit', async event =
       file_logging:document.getElementById('fileLogging').checked,
       disable_access_log:document.getElementById('disableAccessLog').checked
     };
-    const operatorAudit = document.getElementById('allowOperatorAudit');
-    if (operatorAudit) settingsPayload.allow_operator_audit = operatorAudit.checked;
     await api('/v1/settings', {
       method:'PUT',
       headers:{'Content-Type':'application/json'},

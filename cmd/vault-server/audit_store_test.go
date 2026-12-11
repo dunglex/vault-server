@@ -368,8 +368,17 @@ func TestAuditStoreVerifiesIntegrityAndDetectsTampering(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := openAnnualAuditStore(basePath, auditTestPassword); err == nil {
-		t.Fatal("reopening accepted a tampered audit chain")
+	reopened, err := openAnnualAuditStore(basePath, auditTestPassword)
+	if err != nil {
+		t.Fatalf("startup unexpectedly verified audit chain: %v", err)
+	}
+	result, err = reopened.VerifyYear(now.Year())
+	_ = reopened.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Valid || result.FailureSequence != 2 {
+		t.Fatalf("manual verification after reopen = %+v", result)
 	}
 }
 

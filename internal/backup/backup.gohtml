@@ -48,6 +48,17 @@
     </table>
     <p id="backupsEmpty" class="muted" hidden>No server backups found.</p>
   </section>
+  <section class="panel">
+    <div class="token-page-header">
+      <h2 class="section-label">Database integrity</h2>
+    </div>
+    <p class="muted">Application and secret databases are verified automatically at startup. Audit partitions are not. Select an individual database to keep verification requests small.</p>
+    <p id="databaseVerificationSummary" role="status"></p>
+    <table>
+      <thead><tr><th>Database</th><th>Partition</th><th>Status</th><th>Duration</th><th>Detail</th><th>Action</th></tr></thead>
+      <tbody id="databaseVerificationResults"></tbody>
+    </table>
+  </section>
 </main>
 <dialog id="backupSettingsDialog" class="admin-dialog" aria-labelledby="backupSettingsTitle">
   <form id="backupSettingsForm">
@@ -183,6 +194,61 @@ async function refreshBackups() {
   }
   document.getElementById('backupsEmpty').hidden = result.backups.length !== 0;
 }
+async function loadDatabaseTargets() {
+  const summary = document.getElementById('databaseVerificationSummary');
+  const body = document.getElementById('databaseVerificationResults');
+  body.replaceChildren();
+  try {
+    const result = await api('/v1/backup/databases');
+    summary.textContent = `${result.databases.length} database${result.databases.length === 1 ? '' : 's'} available`;
+    summary.className = '';
+    for (const database of result.databases) {
+      const row = body.insertRow();
+      row.insertCell().textContent = database.database;
+      row.insertCell().textContent = database.partition || 'current';
+      const status = row.insertCell();
+      status.textContent = 'Not checked';
+      const duration = row.insertCell();
+      duration.textContent = '-';
+      const detail = row.insertCell();
+      detail.textContent = '';
+      const action = row.insertCell();
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'button button-outline';
+      button.textContent = 'Verify';
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        status.textContent = 'Verifying…';
+        detail.textContent = '';
+        try {
+          let job = await api('/v1/backup/verify-database', {
+            method:'POST',
+            headers:{'Content-Type':'application/json'},
+            body:JSON.stringify(database)
+          });
+          while (job.status === 'running') {
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            job = await api(`/v1/backup/verify-database/${job.id}`);
+          }
+          const verification = job.result;
+          status.textContent = verification.valid ? 'Valid' : 'Invalid';
+          duration.textContent = verification.duration;
+          detail.textContent = verification.detail || '';
+        } catch (error) {
+          status.textContent = 'Failed';
+          detail.textContent = error.message;
+        } finally {
+          button.disabled = false;
+        }
+      });
+      action.append(button);
+    }
+  } catch (error) {
+    summary.textContent = error.message;
+    summary.className = 'notice';
+  }
+}
 function s3Payload() {
   const payload = {
     s3_enabled:document.getElementById('s3Enabled').checked,
@@ -278,7 +344,7 @@ document.getElementById('confirmRestoreBackup').addEventListener('click', async 
   } catch (error) { document.getElementById('restoreError').textContent = error.message; }
 });
 document.getElementById('closeRestoreBackup').addEventListener('click', () => document.getElementById('restoreBackupDialog').close());
-Promise.all([loadSettings(), refreshBackups()]).catch(error => { errorBox.textContent = error.message; });
+Promise.all([loadSettings(), refreshBackups(), loadDatabaseTargets()]).catch(error => { errorBox.textContent = error.message; });
 </script>
 <script>
 const appNav = document.querySelector('.app-nav');

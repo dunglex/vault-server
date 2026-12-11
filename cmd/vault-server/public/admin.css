@@ -90,6 +90,19 @@ select:focus {
   background-image: url('data:image/svg+xml;charset=UTF-8,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 12 8%22%3E%3Cpath fill=%22%234b3f92%22 d=%22m1 1 5 5 5-5%22/%3E%3C/svg%3E');
 }
 
+select[multiple] {
+  -webkit-appearance: auto;
+  appearance: auto;
+  background-image: none;
+  min-height: 10rem;
+  padding: 0.6rem;
+}
+
+select[multiple] option {
+  border-radius: 0.2rem;
+  padding: 0.4rem 0.6rem;
+}
+
 textarea {
   font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
   min-height: 24rem;
@@ -692,6 +705,22 @@ textarea {
 #paths button,
 #tokens button {
   margin-bottom: 0;
+}
+
+.secret-list-button {
+  height: auto;
+  line-height: 1.4;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 0.7rem 1rem;
+  text-align: left;
+  white-space: normal;
+  word-break: break-word;
+}
+
+#paths .secret-list-button {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .token-details {

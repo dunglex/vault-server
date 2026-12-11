@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -130,6 +131,200 @@ func (s *server) createServerBackupNow(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) restoreServerBackup(w http.ResponseWriter, r *http.Request) {
 	s.backupHandlerOrNew().Restore(w, r)
+}
+
+type databaseVerificationTarget struct {
+	Database  string `json:"database"`
+	Partition string `json:"partition,omitempty"`
+}
+
+type databaseVerificationResult struct {
+	Database  string `json:"database"`
+	Partition string `json:"partition,omitempty"`
+	Valid     bool   `json:"valid"`
+	Duration  string `json:"duration"`
+	Detail    string `json:"detail,omitempty"`
+}
+
+type databaseVerificationJob struct {
+	ID        string                      `json:"id"`
+	Status    string                      `json:"status"`
+	Target    databaseVerificationTarget  `json:"target"`
+	Result    *databaseVerificationResult `json:"result,omitempty"`
+	CreatedAt time.Time                   `json:"-"`
+}
+
+func (s *server) listDatabasesForVerification(w http.ResponseWriter, r *http.Request) {
+	if !s.backupEnabled {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "backup management is not enabled"})
+		return
+	}
+	if !s.requireAdmin(w, r) {
+		return
+	}
+
+	databases := []databaseVerificationTarget{
+		{Database: "application"},
+		{Database: "secrets"},
+	}
+	if s.operatorDB != nil {
+		databases = append(databases, databaseVerificationTarget{Database: "operator"})
+	}
+	if s.auditStore != nil {
+		partitions, err := s.auditStore.AvailablePartitions()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not list audit databases"})
+			return
+		}
+		for _, partition := range partitions {
+			databases = append(databases, databaseVerificationTarget{
+				Database:  "audit",
+				Partition: partition,
+			})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"databases": databases})
+}
+
+func (s *server) verifyDatabase(w http.ResponseWriter, r *http.Request) {
+	if !s.backupEnabled {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "backup management is not enabled"})
+		return
+	}
+	if !s.requireAdmin(w, r) {
+		return
+	}
+	if !s.requestIsHTTPS(r) {
+		writeJSON(w, http.StatusUpgradeRequired, map[string]string{"error": "HTTPS is required to verify databases"})
+		return
+	}
+
+	var target databaseVerificationTarget
+	if err := json.NewDecoder(r.Body).Decode(&target); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid database verification request"})
+		return
+	}
+
+	job := &databaseVerificationJob{
+		ID:        fmt.Sprintf("%x", time.Now().UnixNano()),
+		Status:    "running",
+		Target:    target,
+		CreatedAt: time.Now(),
+	}
+	if err := s.validateDatabaseVerificationTarget(target); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	s.verificationMu.Lock()
+	if s.verificationJobs == nil {
+		s.verificationJobs = make(map[string]*databaseVerificationJob)
+	}
+	for id, existing := range s.verificationJobs {
+		if existing.CreatedAt.Add(time.Hour).Before(time.Now()) {
+			delete(s.verificationJobs, id)
+		}
+	}
+	s.verificationJobs[job.ID] = job
+	s.verificationMu.Unlock()
+
+	writeJSON(w, http.StatusAccepted, job)
+	go s.runDatabaseVerification(job)
+}
+
+func (s *server) getDatabaseVerification(w http.ResponseWriter, r *http.Request) {
+	if !s.backupEnabled {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "backup management is not enabled"})
+		return
+	}
+	if !s.requireAdmin(w, r) {
+		return
+	}
+	id := r.PathValue("id")
+	s.verificationMu.Lock()
+	job, ok := s.verificationJobs[id]
+	snapshot := databaseVerificationJob{}
+	if ok {
+		snapshot = *job
+	}
+	s.verificationMu.Unlock()
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "database verification job not found"})
+		return
+	}
+	writeJSON(w, http.StatusOK, snapshot)
+}
+
+func (s *server) validateDatabaseVerificationTarget(target databaseVerificationTarget) error {
+	switch target.Database {
+	case "application", "secrets":
+		if target.Partition != "" {
+			return fmt.Errorf("invalid database verification target")
+		}
+	case "operator":
+		if s.operatorDB == nil || target.Partition != "" {
+			return fmt.Errorf("invalid operator database verification target")
+		}
+	case "audit":
+		if s.auditStore == nil || target.Partition == "" {
+			return fmt.Errorf("invalid audit database partition")
+		}
+		partitions, err := s.auditStore.AvailablePartitions()
+		if err != nil {
+			return fmt.Errorf("could not list audit partitions: %w", err)
+		}
+		for _, partition := range partitions {
+			if partition == target.Partition {
+				return nil
+			}
+		}
+		return fmt.Errorf("audit database partition not found")
+	default:
+		return fmt.Errorf("invalid database verification target")
+	}
+	return nil
+}
+
+func (s *server) runDatabaseVerification(job *databaseVerificationJob) {
+	target := job.Target
+	result := databaseVerificationResult{
+		Database:  target.Database,
+		Partition: target.Partition,
+	}
+	switch target.Database {
+	case "application", "secrets", "operator":
+		var db *sql.DB
+		switch target.Database {
+		case "application":
+			db = s.db
+		case "secrets":
+			db = s.secretsDB
+		case "operator":
+			db = s.operatorDB
+		}
+		started := time.Now()
+		err := verifyDatabaseIntegrity(db, target.Database)
+		result.Valid = err == nil
+		result.Duration = time.Since(started).String()
+		if err != nil {
+			result.Detail = err.Error()
+		}
+	case "audit":
+		started := time.Now()
+		verification, err := s.auditStore.VerifyPartition(target.Partition)
+		result.Valid = err == nil && verification.Valid
+		result.Duration = time.Since(started).String()
+		if err != nil {
+			result.Detail = err.Error()
+		} else if !verification.Valid {
+			result.Detail = verification.Failure
+		}
+	}
+
+	s.verificationMu.Lock()
+	job.Result = &result
+	job.Status = "completed"
+	s.verificationMu.Unlock()
 }
 
 func (s *server) serverBackupMetadata(createdAt time.Time) (serverBackupMetadata, error) {

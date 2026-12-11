@@ -61,10 +61,9 @@ Locking an Operator blocks login and revokes their active web sessions.
 Resetting two-factor authentication clears their TOTP setup and recovery codes
 and revokes active sessions; when MFA enforcement is enabled, the Operator must
 enroll again before continuing. Operators can manage secrets and API tokens
-within their assigned engines. An Admin can enable **Allow Operator to audit**
-under Security to also permit scoped audit access; it is disabled by default
-and the setting is shown only when the Operators extension is enabled. Operator
-audit views include only resources within their assigned engines, plus their
+within their assigned engines. Operators can view audit events within the same
+engine grants and always see the Audit navigation tab. Operator audit views
+include only resources within their assigned engines, plus their
 own web secret-list events. Admins retain unrestricted audit access. Filtering
 uses the Operator's current engine grants at query time; audit records do not
 duplicate role or account-scope data.
@@ -214,10 +213,14 @@ plaintext records are migrated to encrypted yearly files, and the plaintext
 copies are removed only after successful migration. Audit databases store
 event metadata only, never secret values or raw tokens.
 
-Every audit event is part of an HMAC-SHA-256 hash chain. The sequence, previous
-hash, and record hash are stored with the encrypted event, and the chain state
-is checked when the server starts. Existing unchained databases are migrated
-once at startup. Administrators can verify a year from the web session with:
+At startup, the application and secrets databases always run SQLite
+`PRAGMA integrity_check` and `PRAGMA foreign_key_check`; any corruption blocks
+startup. Operator and audit databases are opened normally. Every audit event is
+part of an HMAC-SHA-256 hash chain. The sequence, previous hash, and record hash
+are stored with the encrypted event. Audit chains are not fully verified during
+startup to avoid scanning the retained audit history; existing unchained
+databases are migrated when necessary. Administrators can verify a partition
+from the web session with:
 
 ```bash
 curl --cookie "vault_session=$VAULT_SESSION" \
@@ -228,6 +231,10 @@ The response includes the number of records and the first and last verified
 hashes. For an invalid chain it identifies the first failing sequence and
 reason without returning audit record bodies. The verification operation is
 not available to Operators or API tokens.
+Administrators with the Backup extension enabled can open **Backup > Database
+integrity** to list each database and audit partition. Each database has its
+own Verify button, so one long audit partition scan does not delay unrelated
+checks or combine all work into one request.
 
 HTTP access logs and server error logs are written to standard output by default.
 Admins can enable **Also write access and error logs to files** on the Security
@@ -625,7 +632,7 @@ Malformed JSON and multiple JSON values in one request are rejected.
 
 ## Audit log
 
-Authenticated administrators can open `/audits.html` to search and filter successful and failed login events, secret list/read/create/update/delete activity from both the web panel and managed-token `/api/...` endpoints, and managed API token creation/revocation. Operators can use the same page only when **Allow Operator to audit** is enabled, and results are limited to their assigned engines. Token audit events contain token record IDs, never raw token values. API token identities are recorded as truncated SHA-256 fingerprints. Filters cover text, actor, source, action, outcome, and date range. The backing `/v1/audit` endpoint uses the web session cookie and is limited to 500 events per response.
+Authenticated administrators can open `/audits.html` to search and filter successful and failed login events, secret list/read/create/update/delete activity from both the web panel and managed-token `/api/...` endpoints, and managed API token creation/revocation. Operators see the same page and results limited to their assigned engines. Token audit events contain token record IDs, never raw token values. API token identities are recorded as truncated SHA-256 fingerprints. Filters cover text, actor, source, action, outcome, and date range. The backing `/v1/audit` endpoint uses the web session cookie and is limited to 500 events per response.
 
 ## Test
 

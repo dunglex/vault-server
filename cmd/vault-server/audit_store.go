@@ -89,14 +89,14 @@ func openAuditStore(basePath, password, period string) (*auditStore, error) {
 	if err := migrateLegacyAuditDatabase(basePath, password); err != nil {
 		return nil, err
 	}
-	log.Printf("Verifying archived audit database integrity before startup")
+	log.Printf("Preparing archived audit databases before startup")
 	archiveVerificationStarted := time.Now()
 	activePartition := auditPartition(period, time.Now().UTC())
 	if err := prepareAuditIntegrity(basePath, password, auditPath(basePath, activePartition)); err != nil {
 		return nil, fmt.Errorf("prepare audit integrity chain: %w", err)
 	}
 	log.Printf(
-		"Archived audit database integrity verification completed in %s",
+		"Archived audit database preparation completed in %s",
 		time.Since(archiveVerificationStarted),
 	)
 
@@ -117,15 +117,15 @@ func openAuditStore(basePath, password, period string) (*auditStore, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	log.Printf("Verifying active audit database integrity for %s", partition)
+	log.Printf("Preparing active audit database for %s", partition)
 	activeVerificationStarted := time.Now()
-	chain, err := prepareAuditDatabaseIntegrity(db, key)
+	chain, err := prepareAuditDatabaseIntegrity(db, key, false)
 	if err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	log.Printf(
-		"Active audit database integrity verification for %s completed in %s",
+		"Active audit database preparation for %s completed in %s",
 		partition,
 		time.Since(activeVerificationStarted),
 	)
@@ -784,7 +784,7 @@ func (s *auditStore) rotateLocked(partition string) error {
 		_ = db.Close()
 		return err
 	}
-	chain, err := prepareAuditDatabaseIntegrity(db, key)
+	chain, err := prepareAuditDatabaseIntegrity(db, key, false)
 	if err != nil {
 		_ = db.Close()
 		return err

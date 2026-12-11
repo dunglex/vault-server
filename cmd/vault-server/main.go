@@ -82,6 +82,8 @@ type server struct {
 	backupHandler     *backup.Handler
 	lastBackup        string
 	backupEnabled     bool
+	verificationMu    sync.Mutex
+	verificationJobs  map[string]*databaseVerificationJob
 
 	appNameMu         sync.RWMutex
 	mu                sync.Mutex
@@ -273,6 +275,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if err := verifyDatabaseIntegrity(db, "application"); err != nil {
+		log.Fatal(err)
+	}
 	defer func() {
 		if activeServer != nil {
 			if activeServer.db != nil {
@@ -288,6 +293,9 @@ func main() {
 	}()
 	secretsDB, _, err := openDatabaseWithOptions(config.SecretsDBPath, secretsMasterKey, false)
 	if err != nil {
+		log.Fatal(err)
+	}
+	if err := verifyDatabaseIntegrity(secretsDB, "secrets"); err != nil {
 		log.Fatal(err)
 	}
 	defer func() {
@@ -636,6 +644,9 @@ func main() {
 	mux.HandleFunc("GET /v1/backup", s.listServerBackups)
 	mux.HandleFunc("POST /v1/backup", s.createServerBackupNow)
 	mux.HandleFunc("POST /v1/backup/restore", s.restoreServerBackup)
+	mux.HandleFunc("GET /v1/backup/databases", s.listDatabasesForVerification)
+	mux.HandleFunc("POST /v1/backup/verify-database", s.verifyDatabase)
+	mux.HandleFunc("GET /v1/backup/verify-database/{id}", s.getDatabaseVerification)
 	mux.HandleFunc("GET /v1/backup/settings", s.getBackupSettings)
 	mux.HandleFunc("PUT /v1/backup/settings", s.updateBackupSettings)
 	mux.HandleFunc("POST /v1/backup/s3/test", s.testS3Connection)
@@ -2834,7 +2845,51 @@ func (s *server) listAuditEvents(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not resolve audit token names"})
 		return
 	}
+	if err := s.addAuditEngines(result); err != nil {
+		log.Printf("ERROR: could not resolve audit engines: %v", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not resolve audit engines"})
+		return
+	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *server) addAuditEngines(result map[string]any) error {
+	events, ok := result["events"].([]map[string]any)
+	if !ok {
+		return nil
+	}
+	rows, err := s.secretsDB.Query("SELECT name FROM secret_mounts ORDER BY length(name) DESC, name")
+	if err != nil {
+		return fmt.Errorf("list audit engines: %w", err)
+	}
+	engines := make([]string, 0)
+	for rows.Next() {
+		var engine string
+		if err := rows.Scan(&engine); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("read audit engine: %w", err)
+		}
+		engines = append(engines, engine)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close audit engine list: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate audit engines: %w", err)
+	}
+	for _, event := range events {
+		resource, _ := event["resource"].(string)
+		for _, engine := range engines {
+			if resource == engine || strings.HasPrefix(resource, engine+"/") {
+				event["engine"] = engine
+				break
+			}
+		}
+		if _, found := event["engine"]; !found {
+			event["engine"] = ""
+		}
+	}
+	return nil
 }
 
 func (s *server) addAuditTokenNames(result map[string]any, actor string, unrestricted bool) error {
@@ -2961,8 +3016,26 @@ func auditResourceScopeFilter(access secretMountAccess, actor string) (string, [
 }
 
 func (s *server) listAuditYears(w http.ResponseWriter, r *http.Request) {
-	if !s.requireOperatorAudit(w, r) {
+	session, ok := s.sessionFromRequest(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
+	}
+	if session.role == "operator" {
+		enabled, err := s.operatorAuditEnabled()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not verify audit access"})
+			return
+		}
+		if !enabled {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"enabled":    false,
+				"period":     auditPeriodNone,
+				"partitions": []string{},
+				"years":      []int{},
+			})
+			return
+		}
 	}
 	access, ok := s.webSecretAccessForRequest(w, r)
 	if !ok {
@@ -3006,7 +3079,10 @@ func (s *server) listAuditYears(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"period": s.auditStore.period, "partitions": partitions, "years": years,
+		"enabled":    true,
+		"period":     s.auditStore.period,
+		"partitions": partitions,
+		"years":      years,
 	})
 }
 
@@ -3277,10 +3353,6 @@ func (s *server) serveProtectedPage(w http.ResponseWriter, r *http.Request, name
 		if err != nil {
 			log.Printf("ERROR: could not read operator audit setting: %v", err)
 			http.Error(w, "could not verify audit access", http.StatusInternalServerError)
-			return
-		}
-		if name == "audit.gohtml" && !allowOperatorAudit {
-			http.Error(w, "operator audit access is disabled", http.StatusForbidden)
 			return
 		}
 	}

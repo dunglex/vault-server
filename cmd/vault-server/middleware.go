@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	requestTimeout     = 30 * time.Second
+	requestTimeout     = 5 * time.Minute
 	serverWriteTimeout = requestTimeout + 5*time.Second
 )
 

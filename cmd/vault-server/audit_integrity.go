@@ -112,7 +112,7 @@ func ensureAuditIntegrityColumns(db *sql.DB) error {
 	return nil
 }
 
-func prepareAuditDatabaseIntegrity(db *sql.DB, databaseKey []byte) (auditChainState, error) {
+func prepareAuditDatabaseIntegrity(db *sql.DB, databaseKey []byte, verify bool) (auditChainState, error) {
 	if err := ensureAuditIntegrityColumns(db); err != nil {
 		return auditChainState{}, err
 	}
@@ -131,9 +131,11 @@ func prepareAuditDatabaseIntegrity(db *sql.DB, databaseKey []byte) (auditChainSt
 	err := db.QueryRow("SELECT last_sequence, last_hash FROM audit_chain_state WHERE id = 1").
 		Scan(&state.Sequence, &state.Hash)
 	if err == nil {
-		result := verifyAuditDatabase(db, key, 0)
-		if !result.Valid {
-			return auditChainState{}, fmt.Errorf("audit chain verification failed at sequence %d: %s", result.FailureSequence, result.Failure)
+		if verify {
+			result := verifyAuditDatabase(db, key, 0)
+			if !result.Valid {
+				return auditChainState{}, fmt.Errorf("audit chain verification failed at sequence %d: %s", result.FailureSequence, result.Failure)
+			}
 		}
 		return state, nil
 	}
@@ -253,7 +255,7 @@ func prepareAuditIntegrity(basePath, password, activePath string) error {
 			// audit store. Avoid scanning a potentially large database twice.
 			continue
 		}
-		log.Printf("Verifying archived audit database %s", filepath.Base(path))
+		log.Printf("Preparing archived audit database %s", filepath.Base(path))
 		started := time.Now()
 		if err := os.Chmod(path, 0600); err != nil {
 			return fmt.Errorf("prepare audit database %s for integrity migration: %w", path, err)
@@ -266,7 +268,7 @@ func prepareAuditIntegrity(basePath, password, activePath string) error {
 		if err != nil {
 			return fmt.Errorf("open audit database for integrity migration: %w", err)
 		}
-		_, prepareErr := prepareAuditDatabaseIntegrity(db, key)
+		_, prepareErr := prepareAuditDatabaseIntegrity(db, key, false)
 		closeErr := db.Close()
 		if prepareErr != nil {
 			return prepareErr
@@ -275,7 +277,7 @@ func prepareAuditIntegrity(basePath, password, activePath string) error {
 			return fmt.Errorf("close audit integrity migration: %w", closeErr)
 		}
 		log.Printf(
-			"Archived audit database %s verified in %s",
+			"Archived audit database %s prepared in %s",
 			filepath.Base(path),
 			time.Since(started),
 		)

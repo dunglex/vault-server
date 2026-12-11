@@ -84,6 +84,50 @@ func openDatabaseWithOptions(path string, key []byte, allowPlaintext bool) (*sql
 	return db, legacyDatabase, nil
 }
 
+func verifyDatabaseIntegrity(db *sql.DB, name string) error {
+	started := time.Now()
+	log.Printf("Verifying %s database integrity", name)
+
+	rows, err := db.Query("PRAGMA integrity_check")
+	if err != nil {
+		return fmt.Errorf("verify %s database integrity: %w", name, err)
+	}
+	var integrityErrors []string
+	for rows.Next() {
+		var result string
+		if err := rows.Scan(&result); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("read %s database integrity result: %w", name, err)
+		}
+		if result != "ok" {
+			integrityErrors = append(integrityErrors, result)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close %s database integrity results: %w", name, err)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate %s database integrity results: %w", name, err)
+	}
+	if len(integrityErrors) > 0 {
+		return fmt.Errorf("%s database integrity check failed: %s", name, strings.Join(integrityErrors, "; "))
+	}
+
+	foreignKeys, err := db.Query("PRAGMA foreign_key_check")
+	if err != nil {
+		return fmt.Errorf("verify %s database foreign keys: %w", name, err)
+	}
+	defer foreignKeys.Close()
+	if foreignKeys.Next() {
+		return fmt.Errorf("%s database foreign key check failed", name)
+	}
+	if err := foreignKeys.Err(); err != nil {
+		return fmt.Errorf("iterate %s database foreign key results: %w", name, err)
+	}
+	log.Printf("%s database integrity verification completed in %s", name, time.Since(started))
+	return nil
+}
+
 func initializeDatabase(db *sql.DB) error {
 	var legacySecretsTable int
 	if err := db.QueryRow(
