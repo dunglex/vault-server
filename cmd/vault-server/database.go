@@ -869,7 +869,9 @@ func annualDatabasePaths(basePath string) ([]string, error) {
 	extension := filepath.Ext(basePath)
 	var paths []string
 	for _, entry := range entries {
-		if !entry.IsDir() && isAnnualAuditName(entry.Name(), prefix, extension) {
+		if !entry.IsDir() &&
+			strings.HasPrefix(entry.Name(), prefix) &&
+			strings.HasSuffix(entry.Name(), extension) {
 			paths = append(paths, filepath.Join(dir, entry.Name()))
 		}
 	}

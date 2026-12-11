@@ -27,20 +27,21 @@ const (
 )
 
 type auditStore struct {
-	mu            sync.Mutex
-	submitMu      sync.RWMutex
-	closeOnce     sync.Once
-	basePath      string
-	password      string
-	activeDB      *sql.DB
-	activeYear    int
-	writeQueue    chan *auditWriteRequest
-	writerDone    chan struct{}
-	integrityKey  []byte
-	chainSequence int64
-	chainHash     string
-	closed        bool
-	closeErr      error
+	mu              sync.Mutex
+	submitMu        sync.RWMutex
+	closeOnce       sync.Once
+	basePath        string
+	password        string
+	activeDB        *sql.DB
+	period          string
+	activePartition string
+	writeQueue      chan *auditWriteRequest
+	writerDone      chan struct{}
+	integrityKey    []byte
+	chainSequence   int64
+	chainHash       string
+	closed          bool
+	closeErr        error
 }
 
 type auditWriteRequest struct {
@@ -65,6 +66,17 @@ type auditWriteResult struct {
 }
 
 func openAnnualAuditStore(basePath, password string) (*auditStore, error) {
+	return openAuditStore(basePath, password, auditPeriodYear)
+}
+
+func openAuditStore(basePath, password, period string) (*auditStore, error) {
+	period, err := normalizeAuditPeriod(period)
+	if err != nil {
+		return nil, err
+	}
+	if period == auditPeriodNone {
+		return nil, nil
+	}
 	if err := os.MkdirAll(filepath.Dir(basePath), 0700); err != nil {
 		return nil, fmt.Errorf("create audit database directory: %w", err)
 	}
@@ -77,18 +89,25 @@ func openAnnualAuditStore(basePath, password string) (*auditStore, error) {
 	if err := migrateLegacyAuditDatabase(basePath, password); err != nil {
 		return nil, err
 	}
-	if err := prepareAnnualAuditIntegrity(basePath, password); err != nil {
+	log.Printf("Verifying archived audit database integrity before startup")
+	archiveVerificationStarted := time.Now()
+	activePartition := auditPartition(period, time.Now().UTC())
+	if err := prepareAuditIntegrity(basePath, password, auditPath(basePath, activePartition)); err != nil {
 		return nil, fmt.Errorf("prepare audit integrity chain: %w", err)
 	}
+	log.Printf(
+		"Archived audit database integrity verification completed in %s",
+		time.Since(archiveVerificationStarted),
+	)
 
-	year := time.Now().UTC().Year()
-	path := annualAuditPath(basePath, year)
+	partition := activePartition
+	path := auditPath(basePath, partition)
 	if err := os.Chmod(path, 0600); err != nil && !os.IsNotExist(err) {
 		log.Printf("WARNING: could not restrict active audit database permissions: %v", err)
 	}
 	db, err := openAuditDatabase(path, password)
 	if err != nil {
-		return nil, fmt.Errorf("open active audit database for %d: %w", year, err)
+		return nil, fmt.Errorf("open active audit database for %s: %w", partition, err)
 	}
 	if err := os.Chmod(path, 0600); err != nil {
 		log.Printf("WARNING: could not restrict active audit database permissions after opening: %v", err)
@@ -98,25 +117,33 @@ func openAnnualAuditStore(basePath, password string) (*auditStore, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	log.Printf("Verifying active audit database integrity for %s", partition)
+	activeVerificationStarted := time.Now()
 	chain, err := prepareAuditDatabaseIntegrity(db, key)
 	if err != nil {
 		_ = db.Close()
 		return nil, err
 	}
+	log.Printf(
+		"Active audit database integrity verification for %s completed in %s",
+		partition,
+		time.Since(activeVerificationStarted),
+	)
 
 	store := &auditStore{
-		basePath:      basePath,
-		password:      password,
-		activeDB:      db,
-		activeYear:    year,
-		writeQueue:    make(chan *auditWriteRequest, auditQueueCapacity),
-		writerDone:    make(chan struct{}),
-		integrityKey:  deriveAuditIntegrityKey(key),
-		chainSequence: chain.Sequence,
-		chainHash:     chain.Hash,
+		basePath:        basePath,
+		password:        password,
+		period:          period,
+		activeDB:        db,
+		activePartition: partition,
+		writeQueue:      make(chan *auditWriteRequest, auditQueueCapacity),
+		writerDone:      make(chan struct{}),
+		integrityKey:    deriveAuditIntegrityKey(key),
+		chainSequence:   chain.Sequence,
+		chainHash:       chain.Hash,
 	}
 	go store.runAuditWriter()
-	if err := store.sealOlderDatabases(year); err != nil {
+	if err := store.sealOlderDatabases(partition); err != nil {
 		_ = store.Close()
 		return nil, err
 	}
@@ -124,9 +151,13 @@ func openAnnualAuditStore(basePath, password string) (*auditStore, error) {
 }
 
 func annualAuditPath(basePath string, year int) string {
+	return auditPath(basePath, strconv.Itoa(year))
+}
+
+func auditPath(basePath, partition string) string {
 	extension := filepath.Ext(basePath)
 	name := strings.TrimSuffix(filepath.Base(basePath), extension)
-	return filepath.Join(filepath.Dir(basePath), fmt.Sprintf("%s-%04d%s", name, year, extension))
+	return filepath.Join(filepath.Dir(basePath), fmt.Sprintf("%s-%s%s", name, partition, extension))
 }
 
 func migrateLegacyAuditDirectory(oldBasePath, newBasePath string) error {
@@ -583,48 +614,48 @@ func openAuditDatabaseReadOnly(path, password string) (*sql.DB, error) {
 	return db, nil
 }
 
-func (s *auditStore) sealOlderDatabases(currentYear int) error {
-	years, err := s.availableYearsLocked()
+func (s *auditStore) sealOlderDatabases(currentPartition string) error {
+	partitions, err := s.availablePartitionsLocked()
 	if err != nil {
 		return err
 	}
-	for _, year := range years {
-		if year == currentYear {
+	for _, partition := range partitions {
+		if partition == currentPartition {
 			continue
 		}
-		path := annualAuditPath(s.basePath, year)
+		path := auditPath(s.basePath, partition)
 		if err := os.Chmod(path, 0400); err != nil {
-			return fmt.Errorf("make archived audit database %d read-only: %w", year, err)
+			return fmt.Errorf("make archived audit database %s read-only: %w", partition, err)
 		}
 		db, err := openAuditDatabaseReadOnly(path, s.password)
 		if err == nil {
 			if err := db.Close(); err != nil {
-				return fmt.Errorf("close archived audit database %d: %w", year, err)
+				return fmt.Errorf("close archived audit database %s: %w", partition, err)
 			}
 			continue
 		}
 		if err := os.Chmod(path, 0600); err != nil {
-			return fmt.Errorf("prepare archived audit database %d for recovery: %w", year, err)
+			return fmt.Errorf("prepare archived audit database %s for recovery: %w", partition, err)
 		}
 		db, err = openAuditDatabase(path, s.password)
 		if err != nil {
-			return fmt.Errorf("open archived audit database %d for recovery: %w", year, err)
+			return fmt.Errorf("open archived audit database %s for recovery: %w", partition, err)
 		}
 		if _, err := db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
 			_ = db.Close()
-			return fmt.Errorf("checkpoint archived audit database %d: %w", year, err)
+			return fmt.Errorf("checkpoint archived audit database %s: %w", partition, err)
 		}
 		if err := db.Close(); err != nil {
-			return fmt.Errorf("close archived audit database %d: %w", year, err)
+			return fmt.Errorf("close archived audit database %s: %w", partition, err)
 		}
 		if err := os.Chmod(path, 0400); err != nil {
-			return fmt.Errorf("make archived audit database %d read-only: %w", year, err)
+			return fmt.Errorf("make archived audit database %s read-only: %w", partition, err)
 		}
 	}
 	return nil
 }
 
-func (s *auditStore) availableYearsLocked() ([]int, error) {
+func (s *auditStore) availablePartitionsLocked() ([]string, error) {
 	extension := filepath.Ext(s.basePath)
 	name := strings.TrimSuffix(filepath.Base(s.basePath), extension)
 	entries, err := os.ReadDir(filepath.Dir(s.basePath))
@@ -633,7 +664,7 @@ func (s *auditStore) availableYearsLocked() ([]int, error) {
 	}
 	prefix := name + "-"
 	suffix := extension
-	years := make(map[int]struct{})
+	partitions := make(map[string]struct{})
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -642,52 +673,70 @@ func (s *auditStore) availableYearsLocked() ([]int, error) {
 		if !strings.HasPrefix(filename, prefix) || !strings.HasSuffix(filename, suffix) {
 			continue
 		}
-		yearText := strings.TrimSuffix(strings.TrimPrefix(filename, prefix), suffix)
-		if len(yearText) != 4 {
+		partition := strings.TrimSuffix(strings.TrimPrefix(filename, prefix), suffix)
+		if partition == "" {
 			continue
 		}
-		year, err := strconv.Atoi(yearText)
-		if err == nil {
-			years[year] = struct{}{}
+		if _, _, err := auditPartitionStartEnd(s.period, partition); err == nil {
+			partitions[partition] = struct{}{}
+		} else if s.period != auditPeriodYear {
+			if _, _, yearErr := auditPartitionStartEnd(auditPeriodYear, partition); yearErr == nil {
+				partitions[partition] = struct{}{}
+			}
 		}
 	}
-	years[time.Now().UTC().Year()] = struct{}{}
-	result := make([]int, 0, len(years))
-	for year := range years {
-		result = append(result, year)
+	partitions[auditPartition(s.period, time.Now().UTC())] = struct{}{}
+	result := make([]string, 0, len(partitions))
+	for partition := range partitions {
+		result = append(result, partition)
 	}
-	sort.Ints(result)
+	sort.Strings(result)
 	return result, nil
 }
 
-func (s *auditStore) AvailableYears() ([]int, error) {
+func (s *auditStore) AvailablePartitions() ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.availableYearsLocked()
+	return s.availablePartitionsLocked()
 }
 
-func (s *auditStore) withYear(year int, fn func(*sql.DB) error) error {
+func (s *auditStore) AvailableYears() ([]int, error) {
+	partitions, err := s.AvailablePartitions()
+	if err != nil {
+		return nil, err
+	}
+	years := make([]int, 0, len(partitions))
+	for _, partition := range partitions {
+		year, err := strconv.Atoi(partition)
+		if err == nil && len(partition) == 4 {
+			years = append(years, year)
+		}
+	}
+	return years, nil
+}
+
+func (s *auditStore) withPartition(partition string, fn func(*sql.DB) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	currentYear := time.Now().UTC().Year()
-	if year == currentYear {
-		if s.activeYear != currentYear {
-			if err := s.rotateLocked(currentYear); err != nil {
+	currentPartition := auditPartition(s.period, time.Now().UTC())
+	if partition == currentPartition {
+		if s.activePartition != currentPartition {
+			if err := s.rotateLocked(currentPartition); err != nil {
 				return err
 			}
 		}
 		return fn(s.activeDB)
 	}
-	path := annualAuditPath(s.basePath, year)
+	path := auditPath(s.basePath, partition)
 	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return fmt.Errorf("audit database for %d does not exist", year)
+		return fmt.Errorf("audit database for %s does not exist", partition)
 	} else if err != nil {
-		return fmt.Errorf("inspect audit database for %d: %w", year, err)
+		return fmt.Errorf("inspect audit database for %s: %w", partition, err)
 	}
 	db, err := openAuditDatabaseReadOnly(path, s.password)
 	if err != nil {
-		return fmt.Errorf("open read-only audit database for %d: %w", year, err)
+		return fmt.Errorf("open read-only audit database for %s: %w", partition, err)
 	}
 	queryErr := fn(db)
 	closeErr := db.Close()
@@ -695,37 +744,41 @@ func (s *auditStore) withYear(year int, fn func(*sql.DB) error) error {
 		return queryErr
 	}
 	if closeErr != nil {
-		return fmt.Errorf("close read-only audit database for %d: %w", year, closeErr)
+		return fmt.Errorf("close read-only audit database for %s: %w", partition, closeErr)
 	}
 	return nil
 }
 
-func (s *auditStore) rotateLocked(year int) error {
+func (s *auditStore) withYear(year int, fn func(*sql.DB) error) error {
+	return s.withPartition(strconv.Itoa(year), fn)
+}
+
+func (s *auditStore) rotateLocked(partition string) error {
 	if s.activeDB != nil {
 		if _, err := s.activeDB.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
-			return fmt.Errorf("checkpoint audit database for %d: %w", s.activeYear, err)
+			return fmt.Errorf("checkpoint audit database for %s: %w", s.activePartition, err)
 		}
 		if err := s.activeDB.Close(); err != nil {
-			return fmt.Errorf("close audit database for %d: %w", s.activeYear, err)
+			return fmt.Errorf("close audit database for %s: %w", s.activePartition, err)
 		}
-		if err := os.Chmod(annualAuditPath(s.basePath, s.activeYear), 0400); err != nil {
-			return fmt.Errorf("make audit database for %d read-only: %w", s.activeYear, err)
+		if err := os.Chmod(auditPath(s.basePath, s.activePartition), 0400); err != nil {
+			return fmt.Errorf("make audit database for %s read-only: %w", s.activePartition, err)
 		}
 	}
-	path := annualAuditPath(s.basePath, year)
+	path := auditPath(s.basePath, partition)
 	if err := os.Chmod(path, 0600); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("prepare audit database for %d: %w", year, err)
+		return fmt.Errorf("prepare audit database for %s: %w", partition, err)
 	}
 	db, err := openAuditDatabase(path, s.password)
 	if err != nil {
-		return fmt.Errorf("open audit database for %d: %w", year, err)
+		return fmt.Errorf("open audit database for %s: %w", partition, err)
 	}
 	if err := os.Chmod(path, 0600); err != nil {
 		_ = db.Close()
 		return fmt.Errorf("restrict audit database permissions: %w", err)
 	}
 	s.activeDB = db
-	s.activeYear = year
+	s.activePartition = partition
 	key, err := loadAuditDatabaseKey(path, s.password)
 	if err != nil {
 		_ = db.Close()
@@ -809,9 +862,10 @@ func (s *auditStore) writeAuditBatch(batch []*auditWriteRequest) {
 	defer s.mu.Unlock()
 
 	for start := 0; start < len(batch); {
-		year := time.Unix(batch[start].createdAt, 0).UTC().Year()
+		partition := auditPartition(s.period, time.Unix(batch[start].createdAt, 0).UTC())
 		end := start + 1
-		for end < len(batch) && time.Unix(batch[end].createdAt, 0).UTC().Year() == year {
+		for end < len(batch) &&
+			auditPartition(s.period, time.Unix(batch[end].createdAt, 0).UTC()) == partition {
 			end++
 		}
 
@@ -819,9 +873,9 @@ func (s *auditStore) writeAuditBatch(batch []*auditWriteRequest) {
 		writeStarted := time.Now()
 		rotationTime := time.Duration(0)
 		var err error
-		if s.activeDB == nil || s.activeYear != year {
+		if s.activeDB == nil || s.activePartition != partition {
 			rotationStarted := time.Now()
-			err = s.rotateLocked(year)
+			err = s.rotateLocked(partition)
 			rotationTime = time.Since(rotationStarted)
 		}
 
@@ -930,18 +984,22 @@ func (s *auditStore) insertAuditEvents(batch []*auditWriteRequest) ([]int, error
 }
 
 func (s *auditStore) VerifyYear(year int) (auditIntegrityResult, error) {
+	return s.VerifyPartition(strconv.Itoa(year))
+}
+
+func (s *auditStore) VerifyPartition(partition string) (auditIntegrityResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	path := annualAuditPath(s.basePath, year)
+	path := auditPath(s.basePath, partition)
 	var db *sql.DB
-	if year == s.activeYear && s.activeDB != nil {
+	if partition == s.activePartition && s.activeDB != nil {
 		db = s.activeDB
 	} else {
 		var err error
 		db, err = openAuditDatabaseReadOnly(path, s.password)
 		if err != nil {
-			return auditIntegrityResult{}, fmt.Errorf("open audit database for %d: %w", year, err)
+			return auditIntegrityResult{}, fmt.Errorf("open audit database for %s: %w", partition, err)
 		}
 		defer db.Close()
 	}
@@ -949,7 +1007,12 @@ func (s *auditStore) VerifyYear(year int) (auditIntegrityResult, error) {
 	if err != nil {
 		return auditIntegrityResult{}, err
 	}
-	return verifyAuditDatabase(db, deriveAuditIntegrityKey(key), year), nil
+	result := verifyAuditDatabase(db, deriveAuditIntegrityKey(key), 0)
+	result.Partition = partition
+	if year, err := strconv.Atoi(partition); err == nil && len(partition) == 4 {
+		result.Year = year
+	}
+	return result, nil
 }
 
 func (s *auditStore) Close() error {
@@ -977,7 +1040,7 @@ func (s *auditStore) Close() error {
 			return
 		}
 		s.activeDB = nil
-		if err := os.Chmod(annualAuditPath(s.basePath, s.activeYear), 0400); err != nil {
+		if err := os.Chmod(auditPath(s.basePath, s.activePartition), 0400); err != nil {
 			s.closeErr = fmt.Errorf("make stopped audit database read-only: %w", err)
 		}
 	})

@@ -37,7 +37,7 @@
     <details id="auditFilters" class="audit-filter-disclosure" open>
       <summary>Audit</summary>
       <div class="filters">
-        <label>Year<select id="year"></select></label>
+        <label id="partitionLabel">Period<select id="year"></select></label>
         <label>Search<input id="q" placeholder="Actor, resource, or detail"></label>
         <label>Actor<input id="actor" placeholder="Exact actor"></label>
         <label>Action<select id="action"><option value="">All</option><option>login</option><option>login_blocked</option><option>block_login_ip</option><option>unblock_login_ip</option><option>start_mfa_setup</option><option>enable_mfa</option><option>disable_mfa</option><option>regenerate_mfa_recovery_codes</option><option>update_account_timezone</option><option>list</option><option>read</option><option>create</option><option>update</option><option>delete</option><option>create_token</option><option>update_token_mounts</option><option>revoke_token</option><option>update_operator_mounts</option><option>issue_certificate</option><option>rotate_certificate</option><option>update_settings</option><option>server_backup</option></select></label>
@@ -135,7 +135,7 @@ function openAuditDetail(event) {
 
 async function refresh() {
   try {
-    const params = new URLSearchParams({year: yearSelect.value, limit, offset});
+    const params = new URLSearchParams({partition: yearSelect.value, limit, offset});
     for (const id of ['q','actor','action','outcome','source','from','to']) {
       const value = document.getElementById(id).value.trim();
       if (value) params.set(id, value);
@@ -181,30 +181,28 @@ async function refresh() {
 }
 
 function updateDateBounds() {
-  const year = yearSelect.value;
-  document.getElementById('from').min = `${year}-01-01`;
-  document.getElementById('from').max = `${year}-12-31`;
-  document.getElementById('to').min = `${year}-01-01`;
-  document.getElementById('to').max = `${year}-12-31`;
   for (const id of ['from', 'to']) {
     const input = document.getElementById(id);
-    if (input.value && input.value.slice(0, 4) !== year) input.value = '';
+    input.min = '';
+    input.max = '';
   }
 }
 
 async function loadYears() {
   try {
     const result = await api('/v1/audit/years');
-    const currentYear = String(new Date().getUTCFullYear());
-    for (const year of result.years) {
+    if (result.period === 'none' || result.partitions.length === 0) {
+      errorBox.textContent = 'Audit recording is disabled for this server';
+      return;
+    }
+    const partitions = result.partitions;
+    for (const partition of partitions) {
       const option = document.createElement('option');
-      option.value = String(year);
-      option.textContent = String(year);
+      option.value = partition;
+      option.textContent = partition;
       yearSelect.append(option);
     }
-    yearSelect.value = result.years.includes(Number(currentYear))
-      ? currentYear
-      : String(result.years[result.years.length - 1]);
+    yearSelect.value = partitions[partitions.length - 1];
     updateDateBounds();
     await refresh();
   } catch (error) {

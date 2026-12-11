@@ -62,6 +62,17 @@
         Enable Backup
       </label>
       <p class="muted">Add server backup and restore tools for encrypted application data.</p>
+      <label>Audit database separation
+        <select id="auditPeriod" name="audit_period">
+          <option value="year" selected>One database per year</option>
+          <option value="quarter">One database per quarter</option>
+          <option value="month">One database per month</option>
+          <option value="week">One database per week</option>
+          <option value="day">One database per day</option>
+          <option value="none">Disable audit recording</option>
+        </select>
+      </label>
+      <p class="muted">Controls both audit recording and database file rotation. Shorter periods limit integrity verification work per file.</p>
       <button type="submit">Enable selected extensions</button>
       <button id="skipExtensions" type="button" class="button button-outline">Skip for now</button>
     </form>
@@ -140,11 +151,12 @@ document.getElementById('adminForm').addEventListener('submit', async event => {
   showPhase(4);
 });
 
-async function completeSetup(enableOperators, enableBackup) {
+async function completeSetup(enableOperators, enableBackup, auditPeriod) {
   if (!pendingAdmin) return;
   pendingAdmin.setup_key = setupKey.value;
   pendingAdmin.enable_operators = enableOperators;
   pendingAdmin.enable_backup = enableBackup;
+  pendingAdmin.audit_period = auditPeriod;
   try {
     const result = await postJSON('/v1/setup', pendingAdmin);
     document.getElementById('loginLink').href = result.redirect_url;
@@ -160,11 +172,16 @@ document.getElementById('extensionsForm').addEventListener('submit', async event
   errorBox.textContent = '';
   await completeSetup(
     document.getElementById('enableOperators').checked,
-    document.getElementById('enableBackup').checked
+    document.getElementById('enableBackup').checked,
+    document.getElementById('auditPeriod').value
   );
 });
 
-document.getElementById('skipExtensions').addEventListener('click', () => completeSetup(false, false));
+document.getElementById('skipExtensions').addEventListener('click', () => completeSetup(
+  false,
+  false,
+  document.getElementById('auditPeriod').value
+));
 </script>
 </body>
 </html>

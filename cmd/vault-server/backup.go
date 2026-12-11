@@ -209,7 +209,16 @@ func (s *server) reopenDatabaseFiles() error {
 			return fmt.Errorf("reopen operator database: %w", err)
 		}
 	}
-	auditStore, err := openAnnualAuditStore(s.backupConfig.auditDBPath, s.backupConfig.dbPassword)
+	auditPeriod, err := readAuditPeriod(db)
+	if err != nil {
+		_ = db.Close()
+		_ = secretsDB.Close()
+		if operatorDB != nil {
+			_ = operatorDB.Close()
+		}
+		return err
+	}
+	auditStore, err := openAuditStore(s.backupConfig.auditDBPath, s.backupConfig.dbPassword, auditPeriod)
 	if err != nil {
 		_ = db.Close()
 		_ = secretsDB.Close()

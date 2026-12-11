@@ -7,9 +7,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const auditChainVersion = 1
@@ -21,6 +23,7 @@ type auditChainState struct {
 
 type auditIntegrityResult struct {
 	Year             int    `json:"year"`
+	Partition        string `json:"partition,omitempty"`
 	Valid            bool   `json:"valid"`
 	RecordCount      int64  `json:"record_count"`
 	FirstSequence    int64  `json:"first_sequence,omitempty"`
@@ -228,7 +231,7 @@ func loadAuditDatabaseKey(path, password string) ([]byte, error) {
 	return key, nil
 }
 
-func prepareAnnualAuditIntegrity(basePath, password string) error {
+func prepareAuditIntegrity(basePath, password, activePath string) error {
 	entries, err := os.ReadDir(filepath.Dir(basePath))
 	if err != nil {
 		return fmt.Errorf("list annual audit databases: %w", err)
@@ -237,12 +240,21 @@ func prepareAnnualAuditIntegrity(basePath, password string) error {
 	prefix := strings.TrimSuffix(filepath.Base(basePath), extension) + "-"
 	paths := make([]string, 0)
 	for _, entry := range entries {
-		if entry.IsDir() || !isAnnualAuditName(entry.Name(), prefix, extension) {
+		if entry.IsDir() ||
+			!strings.HasPrefix(entry.Name(), prefix) ||
+			!strings.HasSuffix(entry.Name(), extension) {
 			continue
 		}
 		paths = append(paths, filepath.Join(filepath.Dir(basePath), entry.Name()))
 	}
 	for _, path := range paths {
+		if filepath.Clean(path) == filepath.Clean(activePath) {
+			// The active database is verified once after it is opened by the
+			// audit store. Avoid scanning a potentially large database twice.
+			continue
+		}
+		log.Printf("Verifying archived audit database %s", filepath.Base(path))
+		started := time.Now()
 		if err := os.Chmod(path, 0600); err != nil {
 			return fmt.Errorf("prepare audit database %s for integrity migration: %w", path, err)
 		}
@@ -262,6 +274,11 @@ func prepareAnnualAuditIntegrity(basePath, password string) error {
 		if closeErr != nil {
 			return fmt.Errorf("close audit integrity migration: %w", closeErr)
 		}
+		log.Printf(
+			"Archived audit database %s verified in %s",
+			filepath.Base(path),
+			time.Since(started),
+		)
 	}
 	return nil
 }

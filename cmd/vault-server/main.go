@@ -133,6 +133,7 @@ type setupAdminRequest struct {
 	PasswordConfirmation string `json:"password_confirmation"`
 	EnableOperators      bool   `json:"enable_operators"`
 	EnableBackup         bool   `json:"enable_backup"`
+	AuditPeriod          string `json:"audit_period"`
 }
 
 type secretRequest struct {
@@ -309,7 +310,11 @@ func main() {
 			log.Fatal(err)
 		}
 	}
-	auditStore, err := openAnnualAuditStore(config.AuditDBPath, config.DBPassword)
+	auditPeriod, err := readAuditPeriod(db)
+	if err != nil {
+		log.Fatal(err)
+	}
+	auditStore, err := openAuditStore(config.AuditDBPath, config.DBPassword, auditPeriod)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -322,8 +327,10 @@ func main() {
 			}
 			return
 		}
-		if err := auditStore.Close(); err != nil {
-			log.Printf("Could not close audit store cleanly: %v", err)
+		if auditStore != nil {
+			if err := auditStore.Close(); err != nil {
+				log.Printf("Could not close audit store cleanly: %v", err)
+			}
 		}
 	}()
 
@@ -874,10 +881,11 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 		},
 		func(ctx context.Context) error {
 			if s.auditStore == nil {
-				return errors.New("audit database unavailable")
+				return nil
 			}
 			_, err := measureDBQueryNamed(r, "health_check", func() (struct{}, error) {
-				return struct{}{}, s.auditStore.withYear(time.Now().UTC().Year(), func(db *sql.DB) error {
+				partition := auditPartition(s.auditStore.period, time.Now().UTC())
+				return struct{}{}, s.auditStore.withPartition(partition, func(db *sql.DB) error {
 					return checkDatabaseHealth(ctx, db)
 				})
 			})
@@ -1069,6 +1077,28 @@ func (s *server) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.AppName = appName
+	auditPeriod, err := normalizeAuditPeriod(req.AuditPeriod)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	configuredAuditStore := s.auditStore
+	replaceAuditStore := strings.TrimSpace(s.backupConfig.auditDBPath) != "" &&
+		(configuredAuditStore == nil || configuredAuditStore.period != auditPeriod)
+	if replaceAuditStore {
+		configuredAuditStore, err = openAuditStore(s.backupConfig.auditDBPath, s.dbPassword, auditPeriod)
+		if err != nil {
+			log.Printf("ERROR: could not configure audit period: %v", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not configure audit storage"})
+			return
+		}
+	}
+	rollbackAuditStore := true
+	defer func() {
+		if rollbackAuditStore && replaceAuditStore && configuredAuditStore != nil {
+			_ = configuredAuditStore.Close()
+		}
+	}()
 	if s.operatorDB != nil {
 		exists, err := s.accountExists(req.Username)
 		if err != nil {
@@ -1115,6 +1145,14 @@ func (s *server) setup(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save app settings"})
 		return
 	}
+	if _, err := tx.Exec(
+		"INSERT INTO server_settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+		auditPeriodSetting,
+		auditPeriod,
+	); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save audit settings"})
+		return
+	}
 	if req.EnableBackup {
 		if _, err := tx.Exec(
 			"INSERT INTO server_settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -1142,6 +1180,14 @@ func (s *server) setup(w http.ResponseWriter, r *http.Request) {
 	s.appName = req.AppName
 	s.appNameMu.Unlock()
 	s.backupEnabled = req.EnableBackup
+	oldAuditStore := s.auditStore
+	s.auditStore = configuredAuditStore
+	rollbackAuditStore = false
+	if oldAuditStore != nil && oldAuditStore != configuredAuditStore {
+		if err := oldAuditStore.Close(); err != nil {
+			log.Printf("WARNING: could not close previous audit store cleanly: %v", err)
+		}
+	}
 	s.setupKey = ""
 	if err := os.Remove(s.setupKeyPath); err != nil && !os.IsNotExist(err) {
 		log.Printf("WARNING: could not remove setup key file %s: %v", s.setupKeyPath, err)
@@ -2675,29 +2721,39 @@ func (s *server) listAuditEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	year := time.Now().UTC().Year()
-	if rawYear := strings.TrimSpace(r.URL.Query().Get("year")); rawYear != "" {
-		parsedYear, err := strconv.Atoi(rawYear)
-		if err != nil || parsedYear < 1970 || parsedYear > 9999 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid year"})
-			return
-		}
-		year = parsedYear
-	}
-	years, err := s.auditStore.AvailableYears()
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not list audit years"})
+	if s.auditStore == nil {
+		writeJSON(w, http.StatusGone, map[string]string{"error": "audit recording is disabled"})
 		return
 	}
-	yearExists := false
-	for _, availableYear := range years {
-		if availableYear == year {
-			yearExists = true
+	partition := strings.TrimSpace(r.URL.Query().Get("partition"))
+	if partition == "" {
+		partition = strings.TrimSpace(r.URL.Query().Get("year"))
+	}
+	period := s.auditStore.period
+	if partition == "" {
+		partition = auditPartition(period, time.Now().UTC())
+	} else if _, _, err := auditPartitionStartEnd(auditPeriodYear, partition); err == nil {
+		period = auditPeriodYear
+	}
+	partitionStart, partitionEnd, err := auditPartitionStartEnd(period, partition)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid audit partition"})
+		return
+	}
+	partitions, err := s.auditStore.AvailablePartitions()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not list audit partitions"})
+		return
+	}
+	partitionExists := false
+	for _, available := range partitions {
+		if available == partition {
+			partitionExists = true
 			break
 		}
 	}
-	if !yearExists {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no audit database for selected year"})
+	if !partitionExists {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no audit database for selected partition"})
 		return
 	}
 
@@ -2739,8 +2795,8 @@ func (s *server) listAuditEvents(w http.ResponseWriter, r *http.Request) {
 		args = append(args, pattern, pattern, pattern)
 	}
 	if from, ok := parseAuditDate(r.URL.Query().Get("from")); ok {
-		if from.UTC().Year() != year {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "from date must be in selected year"})
+		if from.Before(partitionStart) || !from.Before(partitionEnd) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "from date must be in selected partition"})
 			return
 		}
 		conditions = append(conditions, "created_at >= ?")
@@ -2750,8 +2806,8 @@ func (s *server) listAuditEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if to, ok := parseAuditDate(r.URL.Query().Get("to")); ok {
-		if to.UTC().Year() != year {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "to date must be in selected year"})
+		if to.Before(partitionStart) || !to.Before(partitionEnd) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "to date must be in selected partition"})
 			return
 		}
 		conditions = append(conditions, "created_at < ?")
@@ -2763,13 +2819,13 @@ func (s *server) listAuditEvents(w http.ResponseWriter, r *http.Request) {
 
 	where := strings.Join(conditions, " AND ")
 	var result map[string]any
-	err = s.auditStore.withYear(year, func(db *sql.DB) error {
+	err = s.auditStore.withPartition(partition, func(db *sql.DB) error {
 		var queryErr error
-		result, queryErr = queryAuditEvents(db, year, where, args, limit, offset)
+		result, queryErr = queryAuditEvents(db, partition, where, args, limit, offset)
 		return queryErr
 	})
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not query selected audit year"})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not query selected audit partition"})
 		return
 	}
 	session, _ := s.sessionFromRequest(r)
@@ -2826,7 +2882,7 @@ func (s *server) addAuditTokenNames(result map[string]any, actor string, unrestr
 	return nil
 }
 
-func queryAuditEvents(db *sql.DB, year int, where string, args []any, limit, offset int) (map[string]any, error) {
+func queryAuditEvents(db *sql.DB, partition string, where string, args []any, limit, offset int) (map[string]any, error) {
 	var total int
 	if err := db.QueryRow("SELECT COUNT(*) FROM audit_events WHERE "+where, args...).Scan(&total); err != nil {
 		return nil, fmt.Errorf("count audit events: %w", err)
@@ -2865,13 +2921,17 @@ func queryAuditEvents(db *sql.DB, year int, where string, args []any, limit, off
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read audit events: %w", err)
 	}
-	return map[string]any{
-		"year":   year,
-		"events": events,
-		"total":  total,
-		"limit":  limit,
-		"offset": offset,
-	}, nil
+	result := map[string]any{
+		"partition": partition,
+		"events":    events,
+		"total":     total,
+		"limit":     limit,
+		"offset":    offset,
+	}
+	if year, err := strconv.Atoi(partition); err == nil && len(partition) == 4 {
+		result["year"] = year
+	}
+	return result, nil
 }
 
 func auditResourceScopeFilter(access secretMountAccess, actor string) (string, []any) {
@@ -2908,67 +2968,83 @@ func (s *server) listAuditYears(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	years, err := s.auditStore.AvailableYears()
+	if s.auditStore == nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"period": auditPeriodNone, "partitions": []string{}, "years": []int{},
+		})
+		return
+	}
+	partitions, err := s.auditStore.AvailablePartitions()
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not list audit years"})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not list audit partitions"})
 		return
 	}
 	if !access.unrestricted {
 		filter, args := auditResourceScopeFilter(access, s.auditRequestActor(r, "web"))
-		visibleYears := make([]int, 0, len(years))
-		for _, year := range years {
+		visiblePartitions := make([]string, 0, len(partitions))
+		for _, partition := range partitions {
 			hasEvents := false
-			if err := s.auditStore.withYear(year, func(db *sql.DB) error {
+			if err := s.auditStore.withPartition(partition, func(db *sql.DB) error {
 				return db.QueryRow("SELECT EXISTS (SELECT 1 FROM audit_events WHERE "+filter+")", args...).Scan(&hasEvents)
 			}); err != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not query audit years"})
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not query audit partitions"})
 				return
 			}
 			if hasEvents {
-				visibleYears = append(visibleYears, year)
+				visiblePartitions = append(visiblePartitions, partition)
 			}
 		}
-		if len(visibleYears) == 0 {
-			visibleYears = append(visibleYears, time.Now().UTC().Year())
+		if len(visiblePartitions) == 0 {
+			visiblePartitions = append(visiblePartitions, auditPartition(s.auditStore.period, time.Now().UTC()))
 		}
-		years = visibleYears
+		partitions = visiblePartitions
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"years": years})
+	years := make([]int, 0)
+	for _, partition := range partitions {
+		if year, err := strconv.Atoi(partition); err == nil && len(partition) == 4 {
+			years = append(years, year)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"period": s.auditStore.period, "partitions": partitions, "years": years,
+	})
 }
 
 func (s *server) verifyAuditIntegrity(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdmin(w, r) {
 		return
 	}
-	year := time.Now().UTC().Year()
-	if raw := strings.TrimSpace(r.URL.Query().Get("year")); raw != "" {
-		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed < 1970 || parsed > 9999 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid year"})
-			return
-		}
-		year = parsed
+	if s.auditStore == nil {
+		writeJSON(w, http.StatusGone, map[string]string{"error": "audit recording is disabled"})
+		return
 	}
-	years, err := s.auditStore.AvailableYears()
+	partition := strings.TrimSpace(r.URL.Query().Get("partition"))
+	if partition == "" {
+		partition = strings.TrimSpace(r.URL.Query().Get("year"))
+	}
+	if partition == "" {
+		partition = auditPartition(s.auditStore.period, time.Now().UTC())
+	}
+	partitions, err := s.auditStore.AvailablePartitions()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not list audit years"})
 		return
 	}
 	exists := false
-	for _, available := range years {
-		if available == year {
+	for _, available := range partitions {
+		if available == partition {
 			exists = true
 			break
 		}
 	}
 	if !exists {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no audit database for selected year"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no audit database for selected partition"})
 		return
 	}
-	result, err := s.auditStore.VerifyYear(year)
+	result, err := s.auditStore.VerifyPartition(partition)
 	if err != nil {
-		log.Printf("ERROR: could not verify audit integrity for %d: %v", year, err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not verify selected audit year"})
+		log.Printf("ERROR: could not verify audit integrity for %s: %v", partition, err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not verify selected audit partition"})
 		return
 	}
 	writeJSON(w, http.StatusOK, result)

@@ -40,6 +40,9 @@ file must both remain present. Existing setup-created default databases are
 also recovered after upgrading.
 Selecting Backup enables the `/backup.html` menu for scheduled backups,
 on-demand archives, and restoring server data archives.
+During setup, audit storage can be disabled or separated by UTC day, ISO week,
+month, quarter, or year. The default remains one encrypted database per year.
+The choice is persisted and cannot be changed from the settings page.
 
 Extensions skipped during setup can be enabled later by an Admin from
 `/settings.html`. Enabling is immediate and persists across restarts. Extensions
@@ -195,13 +198,17 @@ using the configured database password. Operator database files and key files
 should be stored inside the data directory to include them in scheduled
 backups.
 
-Security events are stored in encrypted annual SQLite databases under
-`<data-dir>/audit/` by default. Each year's database has its own random key,
+Security events are stored in encrypted period SQLite databases under
+`<data-dir>/audit/` by default. During initial setup, the Admin can select no
+audit, daily, weekly, monthly, quarterly, or yearly files. Each period's
+database has its own random key,
 wrapped with the configured database password and stored beside it with mode
 `0600`. The `--audit-db` or `VAULT_SERVER_AUDIT_DB` value overrides the base
-path; for `audit.db`, yearly files are named `audit-YYYY.db`. The current UTC
-year's database accepts writes. Previous years are checkpointed and made
-read-only, and the audit page searches one selected year at a time. On first
+path. For `audit.db`, files are named, for example, `audit-YYYY.db`,
+`audit-YYYY-QN.db`, `audit-YYYY-MM.db`, `audit-YYYY-WNN.db`, or
+`audit-YYYY-MM-DD.db`. Only the current UTC period accepts writes. Previous
+periods are checkpointed and made read-only, and the audit page searches one
+selected period at a time. On first
 startup after upgrading, legacy audit files are moved into the audit directory,
 plaintext records are migrated to encrypted yearly files, and the plaintext
 copies are removed only after successful migration. Audit databases store
@@ -214,7 +221,7 @@ once at startup. Administrators can verify a year from the web session with:
 
 ```bash
 curl --cookie "vault_session=$VAULT_SESSION" \
-  "https://vault.example:8200/v1/audit/verify?year=2026"
+  "https://vault.example:8200/v1/audit/verify?partition=2026-01"
 ```
 
 The response includes the number of records and the first and last verified
