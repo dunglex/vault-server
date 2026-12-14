@@ -1,5 +1,108 @@
 #!/usr/bin/env python3
+from urllib.parse import urlencode
+
 from test_common import ServerTest, assert_status, require
+
+
+def check_browser_pagination(server, api_headers) -> None:
+    paths = [
+        "alpha",
+        "alpha/nested/key",
+        "alpha/nested/key-two",
+        "alpha/nested-sibling/key",
+        "alpha-archive/key",
+        "beta/key",
+    ]
+    for path in paths:
+        status, _ = server.client.json(
+            "PUT",
+            f"{server.https_url}/v1/secrets/{path}",
+            data={"data": {"marker": "browser-test"}},
+        )
+        assert_status(200, status, "seed browser pagination path")
+
+    def browse(**params):
+        status, page = server.client.json(
+            "GET", f"{server.https_url}/v1/secrets-browser?{urlencode(params)}"
+        )
+        assert_status(200, status, "query browser page")
+        require(
+            set(page) == {"mount", "groups", "group", "paths", "total", "limit", "offset", "q"},
+            "preserve browser response fields",
+        )
+        return page
+
+    page = browse(all="true", limit=10, offset=2)
+    require(page["paths"] == sorted(paths)[2:] and page["total"] == 6, "paginate sorted paths")
+    require(
+        page["groups"] == [
+            {"name": "alpha", "count": 4},
+            {"name": "alpha-archive", "count": 1},
+            {"name": "beta", "count": 1},
+        ],
+        "merge direct and descendant group counts without including siblings",
+    )
+    page = browse()
+    require(page["group"] == "alpha" and page["total"] == 4, "default to first group")
+    page = browse(group="alpha/nested")
+    require(
+        page["paths"] == ["alpha/nested/key", "alpha/nested/key-two"] and page["total"] == 2,
+        "nested group excludes hyphenated sibling",
+    )
+    page = browse(all="true", q="NESTED/KEY", limit=10, offset=1)
+    require(
+        page["paths"] == ["alpha/nested/key-two"] and page["total"] == 2,
+        "case-insensitive search is counted before pagination",
+    )
+    for query in ("%", "_"):
+        page = browse(all="true", q=query)
+        require(page["paths"] == [] and page["total"] == 0, "search does not treat SQL wildcards specially")
+    page = browse(all="true", offset=99999)
+    require(page["paths"] == [] and page["offset"] == 6, "clamp offset beyond end")
+    page = browse(group="missing")
+    require(page["paths"] == [] and page["total"] == 0, "missing group has no results")
+
+    status, _ = server.client.request(
+        "DELETE", f"{server.https_url}/v1/secrets/alpha/nested/key"
+    )
+    assert_status(200, status, "delete path from browser")
+    page = browse(group="alpha/nested")
+    require(page["total"] == 1 and page["groups"][0]["count"] == 3, "update browser counts after delete")
+    status, _ = server.client.json(
+        "POST",
+        f"{server.https_url}/api/v1/kv/undelete/alpha/nested/key",
+        headers=api_headers,
+        data={"versions": [1]},
+    )
+    assert_status(204, status, "restore path to browser")
+    page = browse(group="alpha/nested")
+    require(page["total"] == 2 and page["groups"][0]["count"] == 4, "update browser counts after undelete")
+    status, _ = server.client.json(
+        "POST",
+        f"{server.https_url}/api/v1/kv/destroy/alpha/nested/key",
+        headers=api_headers,
+        data={"versions": [1]},
+    )
+    assert_status(204, status, "destroy path in browser")
+    page = browse(group="alpha/nested")
+    require(page["paths"] == ["alpha/nested/key-two"] and page["total"] == 1, "exclude destroyed version")
+
+    status, _ = server.client.json(
+        "POST", f"{server.https_url}/v1/mounts", data={"name": "apps/team"}
+    )
+    assert_status(201, status, "create nested browser engine")
+    status, _ = server.client.json(
+        "PUT",
+        f"{server.https_url}/v1/secrets/alpha/key?mount=apps/team",
+        data={"data": {"marker": "other-engine"}},
+    )
+    assert_status(200, status, "seed nested browser engine")
+    page = browse(mount="apps/team", all="true")
+    require(
+        page["paths"] == ["alpha/key"] and page["total"] == 1
+        and page["groups"] == [{"name": "alpha", "count": 1}],
+        "scope paths and counts to the selected nested engine",
+    )
 
 
 def main() -> None:
@@ -128,6 +231,7 @@ def main() -> None:
         _, browser = server.client.json("GET", f"{server.https_url}/v1/secrets-browser?group=app&limit=1&offset=0")
         require("groups" in browser, "browser response")
         print("PASS: ungrouped and paginated secret browser")
+        check_browser_pagination(server, api_headers)
 
 
 if __name__ == "__main__":

@@ -8,6 +8,30 @@
 - A C compiler for the SQLCipher driver
 - OpenSSL for integration tests
 
+## Backend composition
+
+`main.go` orchestrates startup through three phases: `prepareServer` initializes
+storage and application dependencies, `createHTTPServers` wires routes,
+middleware, and TLS, and `startServer` owns listeners, the backup scheduler,
+and graceful shutdown. Preparation and startup return errors to the entry
+point so acquired resources are closed before a fatal exit. Database cleanup
+uses the server's current handles, including databases replaced by restore or
+enabled after startup. `server.go` holds the shared server state;
+request handling lives in focused files for setup, authentication, health,
+secrets, audit, and pages. Request helpers and application-data encryption are
+separate from startup.
+
+Cohesive capabilities live behind package APIs in `internal/`. In particular,
+`internal/apitoken` owns managed API-token creation, listing, ownership lookup,
+and transactional token/certificate revocation. `tokens.go` supplies the
+server's session, HTTPS, mount-access, audit, and certificate dependencies.
+It builds the handler with the current database for each operation, so archive
+restore can replace database handles without retaining stale token storage.
+Certificate issuance and API credential authentication remain server adapters;
+web sessions are not API credentials. The existing `internal/operator` and
+`internal/backup` packages follow the same dependency-injection direction:
+internal packages do not import either command.
+
 ## Local HTTPS development
 
 The bundled mkcert helper creates a certificate for `localhost`, `127.0.0.1`, and `::1` if no certificate/key pair exists. Install its local CA once if you want browsers and clients to trust the development certificate:
@@ -91,6 +115,13 @@ engine is a separate secret namespace: `apps/data/aspire/example` uses the
 `apps` engine and secret path `aspire/example`, while `/data/` is the KV v2 API
 route segment. The same relative path in two engines refers to different
 secrets. Secrets from an older server database are placed under `kv`.
+
+The secret browser paginates sorted paths in SQLite instead of loading every
+path for each page. Group counts use the transactional metadata-listing cache;
+a covering visibility index avoids reading encrypted secret payloads when
+paging or searching. The index is created automatically at startup for both
+new and existing secrets databases. Search remains a case-insensitive literal
+substring match within the selected engine/group.
 
 Deleting an engine is a soft delete: its secrets remain stored, but the engine is
 unavailable and all Operator and API-token grants to it are removed. Restoring
@@ -244,7 +275,8 @@ Admins can enable **Also write access and error logs to files** on the Security
 page; file logging is disabled by default and duplicates the stdout logs. Files
 are written to `logs/vault-server-YYYY-MM-DD.log` under the server's working
 directory, rotated daily, restricted to mode `0600`, and cleaned up after seven
-days. The `logs` directory is created with mode `0700` when needed. Access logs
+days. The `logs` directory is created with mode `0700` only when file logging
+is enabled. Access logs
 record the request path but omit query strings. Administrators can disable
 HTTP access lines on the Security page; the option is off by default, so access
 logging remains enabled unless changed. Server error logs and security audit

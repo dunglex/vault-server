@@ -489,7 +489,10 @@ func migrateSecretNamespace(db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec("DROP INDEX IF EXISTS idx_secret_versions_created_at"); err != nil {
+	if _, err := tx.Exec(`
+		DROP INDEX IF EXISTS idx_secret_versions_created_at;
+		DROP INDEX IF EXISTS idx_secret_versions_visible;
+	`); err != nil {
 		return err
 	}
 	if _, err := tx.Exec("ALTER TABLE secret_versions RENAME TO secret_versions_unmounted"); err != nil {

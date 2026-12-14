@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"vault-server/internal/apitoken"
 	"vault-server/internal/backup"
 )
 
@@ -29,12 +30,7 @@ type managedClientCA struct {
 	signer      crypto.Signer
 }
 
-type issuedClientCertificate struct {
-	Certificate string
-	PrivateKey  string
-	ExpiresAt   time.Time
-	Serial      string
-}
+type issuedClientCertificate = apitoken.ClientCertificate
 
 const enforceMFASetting = "enforce_mfa"
 

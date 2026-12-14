@@ -2,10 +2,94 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
+
+func BenchmarkBrowseSecrets16000(b *testing.B) {
+	db, err := sql.Open("sqlite3", filepath.Join(b.TempDir(), "secrets.db")+"?_crypto_key=benchmark-only-key&_journal_mode=WAL")
+	if err != nil {
+		b.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	defer db.Close()
+	if err := initializeSecretsDatabase(db); err != nil {
+		b.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`
+		WITH RECURSIVE items(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM items WHERE n < 15999)
+		INSERT INTO secrets(path, current_version, created_at, updated_at)
+		SELECT printf('kv/group-%02d/secret-%05d', n % 16, n), 1, 1, 1 FROM items;
+	`); err != nil {
+		b.Fatal(err)
+	}
+	if _, err := tx.Exec(`
+		INSERT INTO secret_versions(path, version, data, created_at)
+		SELECT path, 1, ?, 1 FROM secrets`, strings.Repeat("x", 4096)); err != nil {
+		b.Fatal(err)
+	}
+	for group := 0; group < 16; group++ {
+		if _, err := tx.Exec(
+			"INSERT INTO secret_listing(parent_path, child_key, ref_count) VALUES ('kv', ?, 1000)",
+			fmt.Sprintf("group-%02d/", group),
+		); err != nil {
+			b.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		b.Fatal(err)
+	}
+	s := &server{
+		secretsDB: db,
+		sessions: map[string]sessionInfo{
+			"session": {role: "admin", expiresAt: time.Now().Add(time.Hour)},
+		},
+	}
+	for _, test := range []struct {
+		query string
+		total int
+		first string
+	}{
+		{"all=true&limit=20", 16000, "group-00/secret-00000"},
+		{"all=true&limit=20&offset=15000", 16000, "group-15/secret-00015"},
+		{"group=group-08&limit=20", 1000, "group-08/secret-00008"},
+		{"all=true&q=SECRET-15&limit=20", 1000, "group-00/secret-15008"},
+	} {
+		b.Run(test.query, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				request := httptest.NewRequest(http.MethodGet, "/v1/secrets-browser?"+test.query, nil)
+				request.AddCookie(&http.Cookie{Name: "vault_session", Value: "session"})
+				response := httptest.NewRecorder()
+				s.browseSecrets(response, request)
+				if response.Code != http.StatusOK {
+					b.Fatalf("browse status = %d", response.Code)
+				}
+				var page struct {
+					Paths []string `json:"paths"`
+					Total int      `json:"total"`
+				}
+				if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil {
+					b.Fatal(err)
+				}
+				if page.Total != test.total || len(page.Paths) != 20 || page.Paths[0] != test.first {
+					b.Fatalf("unexpected page: total=%d paths=%v", page.Total, page.Paths)
+				}
+			}
+		})
+	}
+}
 
 type benchmarkDriver struct {
 	name   string

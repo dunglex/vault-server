@@ -334,6 +334,9 @@ const secretVersionsTableSchema = `
 	);
 	CREATE INDEX IF NOT EXISTS idx_secret_versions_created_at
 		ON secret_versions(created_at);
+	CREATE INDEX IF NOT EXISTS idx_secret_versions_visible
+		ON secret_versions(path, version, deleted_at, destroyed_at)
+		WHERE deleted_at IS NULL AND destroyed_at IS NULL;
 `
 
 func createVersionedSecretsSchema(db *sql.DB) error {
