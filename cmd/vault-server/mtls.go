@@ -458,7 +458,7 @@ func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		accessLogDisabled = *request.DisableAccessLog
 	}
 	if request.AllowOperatorAudit != nil {
-		operatorAudit = true
+		operatorAudit = *request.AllowOperatorAudit
 	}
 	enableFileLogging := request.FileLogging != nil && *request.FileLogging && !fileLoggingWasEnabled
 	if request.DisableAccessLog != nil && s.logWriter == nil {
@@ -545,6 +545,16 @@ func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
 			"INSERT INTO server_settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
 			serverAccessLogDisabledSetting,
 			strconv.FormatBool(accessLogDisabled),
+		); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save settings"})
+			return
+		}
+	}
+	if request.AllowOperatorAudit != nil {
+		if _, err := tx.Exec(
+			"INSERT INTO server_settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+			operatorAuditSetting,
+			strconv.FormatBool(operatorAudit),
 		); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save settings"})
 			return

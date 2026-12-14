@@ -224,7 +224,7 @@ func (s *server) putKVSecret(w http.ResponseWriter, r *http.Request) {
 		detail = "unchanged;" + detail
 	}
 	s.recordAuditEvent(r, action, "success", s.auditRequestActor(r, source), source, path, detail)
-	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"version": version}, "unchanged": unchanged})
+	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"version": version}})
 }
 
 func (s *server) deleteKVSecret(w http.ResponseWriter, r *http.Request) {

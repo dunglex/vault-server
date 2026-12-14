@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	"vault-server/internal/operator"
@@ -16,7 +17,23 @@ const operatorAuditSetting = "allow_operator_audit"
 const operatorExtensionEnabledSetting = "operator_extension_enabled"
 
 func (s *server) operatorAuditEnabled() (bool, error) {
-	return s.operatorDB != nil, nil
+	if s.operatorDB == nil {
+		return false, nil
+	}
+
+	var value string
+	err := s.db.QueryRow("SELECT value FROM server_settings WHERE key = ?", operatorAuditSetting).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	enabled, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, fmt.Errorf("invalid %s setting: %w", operatorAuditSetting, err)
+	}
+	return enabled, nil
 }
 
 func resolveOperatorDatabasePath(db *sql.DB, config serverConfig) (string, bool, error) {
