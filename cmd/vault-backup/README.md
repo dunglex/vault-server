@@ -9,8 +9,12 @@ HashiCorp Vault Go SDK.
 From the repository root:
 
 ```bash
-go build -o bin/vault-backup ./cmd/vault-backup
+CGO_ENABLED=0 go build -o bin/vault-backup ./cmd/vault-backup
 ```
+
+The Docker build also disables cgo for `vault-backup`, so the Linux binary
+can run on either Alpine or glibc-based Linux for the matching CPU architecture
+without needing a libc loader. HTTPS still requires trusted CA certificates.
 
 ## Configuration
 
