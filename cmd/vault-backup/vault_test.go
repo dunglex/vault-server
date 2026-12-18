@@ -206,6 +206,9 @@ func TestVaultClientLoginAndAuthenticatedJSONWrite(t *testing.T) {
 	var authenticated bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if got := r.UserAgent(); got != "vault-backup" {
+			t.Errorf("User-Agent = %q, want vault-backup", got)
+		}
 		if got := r.Header.Get(vaultBackupProtocolHeader); got != "client-cert-v1" {
 			t.Errorf("%s = %q", vaultBackupProtocolHeader, got)
 		}

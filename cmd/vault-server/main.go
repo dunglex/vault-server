@@ -480,7 +480,7 @@ func createHTTPServers(config serverConfig, s *server) (*http.Server, *http.Serv
 
 	mux.HandleFunc("/", s.serveHome)
 
-	handler := withAccessLogging(s.middleware(mux), s.logWriter, config.LogAPIDBMetrics, s.logWriter.accessLoggingEnabled)
+	handler := s.withAccessLogging(s.middleware(mux), s.logWriter, config.LogAPIDBMetrics, s.logWriter.accessLoggingEnabled)
 	tlsConfig := &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		ClientAuth: tls.VerifyClientCertIfGiven,

@@ -30,6 +30,7 @@ func newVaultClient(arguments Arguments) (*vaultClient, error) {
 		ClientCert:    arguments.ClientCert,
 		ClientKey:     arguments.ClientKey,
 		TLSServerName: arguments.TLSServerName,
+		UserAgent:     vaultclient.VaultBackupUserAgent,
 	})
 	if err != nil {
 		return nil, err

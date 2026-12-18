@@ -276,8 +276,14 @@ page; file logging is disabled by default and duplicates the stdout logs. Files
 are written to `logs/vault-server-YYYY-MM-DD.log` under the server's working
 directory, rotated daily, restricted to mode `0600`, and cleaned up after seven
 days. The `logs` directory is created with mode `0700` only when file logging
-is enabled. Access logs
-record the request path but omit query strings. Administrators can disable
+is enabled. Access logs record the request path but omit query strings. They
+include `client_ip` (the connection IP, or the forwarded client IP when the
+connection comes from a configured trusted proxy) and `client`. The client label
+is `vault-backup` for the backup tool's User-Agent, `web` for a User-Agent
+starting with `Mozilla/`, or `unknown` otherwise. The raw User-Agent is not
+logged. These labels are spoofable, do not affect authentication, and do not
+identify attackers; use HTTP status and security audit events for investigation.
+Administrators can disable
 HTTP access lines on the Security page; the option is off by default, so access
 logging remains enabled unless changed. Server error logs and security audit
 events are unaffected. `request_duration` is the

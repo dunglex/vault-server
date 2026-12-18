@@ -68,6 +68,9 @@ VAULT_TOKEN="$VAULT_API_TOKEN" ./bin/vault-backup \
 
 For vault-server, create a managed API token in the web panel and pass it with `--token`. Username/password login credentials authorize the web session only; they do not authorize `/api/...`.
 
+The tool sends `User-Agent: vault-backup` so vault-server can label its requests
+in access logs. This identifier does not replace API credentials.
+
 For mutual TLS, configure the server CA and the backup client certificate/key:
 
 ```bash

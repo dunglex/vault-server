@@ -16,10 +16,11 @@ import (
 )
 
 const (
-	ProtocolHeader      = "X-Vault-Backup-Protocol"
-	ProtocolHeaderValue = "client-cert-v1"
-	defaultTimeout      = 60 * time.Second
-	defaultMaxRetries   = 2
+	ProtocolHeader       = "X-Vault-Backup-Protocol"
+	ProtocolHeaderValue  = "client-cert-v1"
+	VaultBackupUserAgent = "vault-backup"
+	defaultTimeout       = 60 * time.Second
+	defaultMaxRetries    = 2
 )
 
 type Config struct {
@@ -34,6 +35,7 @@ type Config struct {
 	ClientKey     string
 	TLSServerName string
 	HTTPClient    *http.Client
+	UserAgent     string // Optional; when empty, use the HTTP transport's default.
 }
 
 type Client struct {
@@ -41,6 +43,7 @@ type Client struct {
 	httpClient *http.Client
 	token      string
 	namespace  string
+	userAgent  string
 	maxRetries int
 	tokenMu    sync.RWMutex
 }
@@ -98,6 +101,7 @@ func New(config Config) (*Client, error) {
 		httpClient: httpClient,
 		token:      config.Token,
 		namespace:  config.Namespace,
+		userAgent:  config.UserAgent,
 		maxRetries: retries,
 	}, nil
 }
@@ -187,6 +191,9 @@ func (c *Client) Do(ctx context.Context, method, path string, body any, list boo
 		request.Header.Set("Accept", "application/json")
 		request.Header.Set("X-Vault-Request", "true")
 		request.Header.Set(ProtocolHeader, ProtocolHeaderValue)
+		if c.userAgent != "" {
+			request.Header.Set("User-Agent", c.userAgent)
+		}
 		if c.namespace != "" {
 			request.Header.Set("X-Vault-Namespace", c.namespace)
 		}

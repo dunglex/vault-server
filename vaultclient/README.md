@@ -18,3 +18,4 @@ secret, err := client.KV("kv").Read(ctx, "apps/database")
 The client supports managed token authentication, custom CAs, mutual TLS,
 namespaces, bounded retry for transient responses, KV v2 reads and writes,
 PATCH, metadata, listing, and selected-version operations.
+Set `Config.UserAgent` to identify a specific application in HTTP requests.

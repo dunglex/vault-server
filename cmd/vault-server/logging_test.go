@@ -163,7 +163,7 @@ func TestAccessLoggingUsesRequestPathAndOmitsQueryString(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 	})
 	var output bytes.Buffer
-	handler := withAccessLogging(http.TimeoutHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := (&server{}).withAccessLogging(http.TimeoutHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		recordDBOperationMetrics(r, 20*time.Millisecond, 1, "api_token_validation")
 		recordDBMetrics(r, 17*time.Millisecond, 2)
 		mux.ServeHTTP(w, r)
@@ -173,6 +173,8 @@ func TestAccessLoggingUsesRequestPathAndOmitsQueryString(t *testing.T) {
 		"/api/v1/kv/data/private/secret?token=do-not-log",
 		nil,
 	)
+	request.RemoteAddr = "192.0.2.10:12345"
+	request.Header.Set("User-Agent", "vault-backup")
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 
@@ -182,6 +184,7 @@ func TestAccessLoggingUsesRequestPathAndOmitsQueryString(t *testing.T) {
 	logLine := output.String()
 	if !strings.Contains(logLine, `route="/api/v1/kv/data/private/secret"`) ||
 		!strings.Contains(logLine, "status=201") ||
+		!strings.Contains(logLine, `client_ip="192.0.2.10" client=vault-backup `) ||
 		!strings.Contains(logLine, "request_duration=") ||
 		!strings.Contains(logLine, "db_duration=37ms") ||
 		!strings.Contains(logLine, "db_query_count=3") ||
@@ -196,9 +199,45 @@ func TestAccessLoggingUsesRequestPathAndOmitsQueryString(t *testing.T) {
 	}
 }
 
+func TestAccessLoggingUsesTrustedClientIPAndClassifiesUserAgent(t *testing.T) {
+	proxies, err := parseTrustedProxies("10.0.0.0/8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &server{trustedProxies: proxies}
+	for _, tt := range []struct {
+		name, peer, userAgent, wantIP, wantClient string
+	}{
+		{"browser behind trusted proxy", "10.1.2.3:12345", "Mozilla/5.0 do-not-log", "203.0.113.8", "web"},
+		{"untrusted forwarding and unknown agent", "[2001:db8::8]:12345", "curl/do-not-log", "2001:db8::8", "unknown"},
+		{"missing user agent", "192.0.2.10:12345", "", "192.0.2.10", "unknown"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var output bytes.Buffer
+			handler := s.withAccessLogging(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusUnauthorized)
+			}), &output, false, func() bool { return true })
+			request := httptest.NewRequest(http.MethodGet, "/api/v1/kv/metadata", nil)
+			request.RemoteAddr = tt.peer
+			request.Header.Set("X-Forwarded-For", "203.0.113.8, 10.1.1.1")
+			if tt.userAgent != "" {
+				request.Header.Set("User-Agent", tt.userAgent)
+			}
+			handler.ServeHTTP(httptest.NewRecorder(), request)
+
+			logLine := output.String()
+			if !strings.Contains(logLine, "status=401 ") ||
+				!strings.Contains(logLine, fmt.Sprintf("client_ip=%q client=%s\n", tt.wantIP, tt.wantClient)) ||
+				strings.Contains(logLine, "do-not-log") {
+				t.Fatalf("unexpected access log: %q", logLine)
+			}
+		})
+	}
+}
+
 func TestAccessLoggingOmitsDBMetricsByDefault(t *testing.T) {
 	var output bytes.Buffer
-	handler := withAccessLogging(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := (&server{}).withAccessLogging(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		recordDBOperationMetrics(r, 20*time.Millisecond, 1, "api_token_validation")
 		w.WriteHeader(http.StatusOK)
 	}), &output, false, func() bool { return true })
@@ -218,7 +257,7 @@ func TestAccessLoggingOmitsDBMetricsByDefault(t *testing.T) {
 
 func TestAccessLoggingCanBeDisabled(t *testing.T) {
 	var output bytes.Buffer
-	handler := withAccessLogging(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := (&server{}).withAccessLogging(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 	}), &output, false, func() bool { return false })
 	response := httptest.NewRecorder()
@@ -243,7 +282,7 @@ func TestAccessLoggingSuppressesSuccessfulHealthChecks(t *testing.T) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	})
 
-	handler := withAccessLogging(mux, &output, false, func() bool { return true })
+	handler := (&server{}).withAccessLogging(mux, &output, false, func() bool { return true })
 	for _, path := range []string{"/health", "/health-failure"} {
 		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
 	}

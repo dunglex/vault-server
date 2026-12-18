@@ -16,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"vault-server/vaultclient"
 )
 
 const (
@@ -463,7 +465,21 @@ func formatDBOperationDurations(operations map[string]time.Duration) string {
 	return strings.Join(formatted, ",")
 }
 
-func withAccessLogging(next http.Handler, output io.Writer, logAPIDBMetrics bool, accessLoggingEnabled func() bool) http.Handler {
+// accessLogClient classifies the claimed client for logging only. User-Agent is
+// not proof of identity, and its raw value must not be written to the log.
+func accessLogClient(r *http.Request) string {
+	userAgent := r.UserAgent()
+	switch {
+	case userAgent == vaultclient.VaultBackupUserAgent:
+		return "vault-backup"
+	case strings.HasPrefix(userAgent, "Mozilla/"):
+		return "web"
+	default:
+		return "unknown"
+	}
+}
+
+func (s *server) withAccessLogging(next http.Handler, output io.Writer, logAPIDBMetrics bool, accessLoggingEnabled func() bool) http.Handler {
 	accessLogger := log.New(output, "ACCESS ", log.LstdFlags)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !accessLoggingEnabled() {
@@ -490,17 +506,18 @@ func withAccessLogging(next http.Handler, output io.Writer, logAPIDBMetrics bool
 		if (route == "/health" || route == "/live") && status == http.StatusOK {
 			return
 		}
+		clientIP, client := s.clientIP(r), accessLogClient(r)
 		if !logAPIDBMetrics {
-			accessLogger.Printf("method=%s route=%q status=%d request_duration=%s",
-				r.Method, route, status, requestDuration.Round(time.Microsecond))
+			accessLogger.Printf("method=%s route=%q status=%d request_duration=%s client_ip=%q client=%s",
+				r.Method, route, status, requestDuration.Round(time.Microsecond), clientIP, client)
 			return
 		}
 		metrics.mu.Lock()
 		dbDuration, dbQueryCount := metrics.duration, metrics.queryCount
 		dbOperationDurations := formatDBOperationDurations(metrics.operations)
 		metrics.mu.Unlock()
-		accessLogger.Printf("method=%s route=%q status=%d request_duration=%s db_duration=%s db_query_count=%d db_operation_durations=%q",
-			r.Method, route, status, requestDuration.Round(time.Microsecond), dbDuration.Round(time.Microsecond), dbQueryCount, dbOperationDurations)
+		accessLogger.Printf("method=%s route=%q status=%d request_duration=%s client_ip=%q client=%s db_duration=%s db_query_count=%d db_operation_durations=%q",
+			r.Method, route, status, requestDuration.Round(time.Microsecond), clientIP, client, dbDuration.Round(time.Microsecond), dbQueryCount, dbOperationDurations)
 	})
 }
 
